@@ -16,7 +16,7 @@ members = [
 [features]
 default = ["app"]
 
-app = ["rfd", "oxi-synth", "iced_native", "iced_wgpu", "iced_graphics", "iced_style", "play_along"]
+app = ["rfd", "oxi-synth", "iced_wgpu", "iced_winit", "iced_widget", "iced_runtime", "iced_core", "iced_renderer", "play_along"]
 
 play_along = []
 
@@ -31,10 +31,10 @@ wgpu-jumpstart = { path = "./wgpu-jumpstart" }
 neothesia-pipelines = { path = "./neothesia-pipelines" }
 midi-io = { path = "./midi-io" }
 
-winit = "0.27"
+winit = "0.30"
 
-wgpu = "0.14"
-wgpu_glyph = "0.18"
+wgpu = "27"
+cryoglyph = "0.1"
 
 
 log = "0.4"
@@ -48,13 +48,15 @@ midly = "0.5.3"
 
 fps_ticker = "1.0"
 
-iced_native = { git = "https://github.com/iced-rs/iced.git", rev = "da244ff8048e0b339c1502372894a2460a637241", optional = true }
-iced_wgpu = { git = "https://github.com/iced-rs/iced.git", rev = "da244ff8048e0b339c1502372894a2460a637241", features = [
-    "png",
-    "image",
-], optional = true }
-iced_graphics = { git = "https://github.com/iced-rs/iced.git", rev = "da244ff8048e0b339c1502372894a2460a637241", optional = true }
-iced_style = { git = "https://github.com/iced-rs/iced.git", rev = "da244ff8048e0b339c1502372894a2460a637241", optional = true }
+iced_wgpu = { version = "0.14.0", optional = true, features = ["image"] }
+iced_winit = { version = "0.14.1", optional = true, default-features = false }
+iced_widget = { version = "0.14", optional = true, features = ["image"] }
+iced_runtime = { version = "0.14", optional = true }
+iced_core = { version = "0.14", optional = true }
+# iced_widget always links iced_renderer, which needs a backend for release builds.
+iced_renderer = { version = "0.14", optional = true, default-features = false, features = ["wgpu-bare"] }
+# iced decodes images without any formats enabled; the menu logo is a PNG.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 cpal = { version = "0.14", optional = true }
 oxisynth = { version = "0.0.3", optional = true }

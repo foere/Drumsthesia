@@ -18,19 +18,17 @@ impl ToastManager {
 
     pub fn toast(&mut self, text: String) {
         self.toast = Some(Toast::new(move |target| {
-            let text = vec![wgpu_glyph::Text::new(&text)
+            use crate::ui::text::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
+            let text = vec![Text::new(&text)
                 .with_color([1.0, 1.0, 1.0, 1.0])
                 .with_scale(20.0)];
 
-            target.text_renderer.queue_text(wgpu_glyph::Section {
+            target.text_renderer.queue_text(Section {
                 text,
                 screen_position: (15.0, 44.0),
-                layout: wgpu_glyph::Layout::Wrap {
-                    line_breaker: Default::default(),
-                    h_align: wgpu_glyph::HorizontalAlign::Left,
-                    v_align: wgpu_glyph::VerticalAlign::Top,
-                },
-                ..Default::default()
+                layout: Layout::default_wrap()
+                    .h_align(HorizontalAlign::Left)
+                    .v_align(VerticalAlign::Top),
             });
         }));
     }

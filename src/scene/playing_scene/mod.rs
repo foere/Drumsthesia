@@ -3,10 +3,9 @@ use midly::MidiMessage;
 use neothesia_pipelines::quad::{QuadInstance, QuadPipeline};
 use std::time::{Duration, Instant};
 use wgpu_jumpstart::Color;
-use winit::{
-    dpi::LogicalSize,
-    event::{KeyboardInput, WindowEvent},
-};
+use winit::{dpi::LogicalSize, event::WindowEvent};
+
+use crate::utils::keys::{ElementState, KeyboardInput, VirtualKeyCode};
 
 use self::{
     marks::{Marks, PlayedNote},
@@ -188,8 +187,7 @@ impl PlayingScene {
         // update_scoring() sees the backwards jump and re-arms the loop's notes.
     }
 
-    fn loop_keyboard_input(&mut self, target: &mut Target, key: winit::event::VirtualKeyCode) {
-        use winit::event::VirtualKeyCode;
+    fn loop_keyboard_input(&mut self, target: &mut Target, key: VirtualKeyCode) {
         let time = self.song_time(target);
         match key {
             VirtualKeyCode::LBracket => {
@@ -285,7 +283,6 @@ impl PlayingScene {
     }
 
     fn run_control(&mut self, target: &mut Target, control: Control) {
-        use winit::event::VirtualKeyCode;
         match control {
             Control::Back => target.proxy.send_event(NeothesiaEvent::GoBack),
             Control::Restart => self.restart(target),
@@ -365,7 +362,7 @@ impl PlayingScene {
     }
 
     fn queue_hud(&self, target: &mut Target) {
-        use wgpu_glyph::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
+        use crate::ui::text::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
 
         let stats = self.scorer.stats();
         let (window_w, window_h) = (
@@ -713,28 +710,14 @@ impl Scene for PlayingScene {
         self.notes.update(target, playback_offset);
         self.marks.update(target, playback_offset);
         self.drum_roll
-            .update(&target.gpu.queue, target.text_renderer.glyph_brush());
+            .update(&target.gpu.queue, &mut target.text_renderer);
 
         self.toast_manager.update(target);
         self.queue_hud(target);
     }
 
     fn render(&mut self, target: &mut Target, view: &wgpu::TextureView) {
-        let mut render_pass = target
-            .gpu
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: true,
-                    },
-                })],
-                depth_stencil_attachment: None,
-            });
+        let mut render_pass = target.gpu.load_pass(view);
 
         self.drum_roll
             .render(&target.transform_uniform, &mut render_pass);
@@ -749,43 +732,43 @@ impl Scene for PlayingScene {
             .render(&target.transform_uniform, &mut render_pass);
     }
 
+    fn keyboard_input(&mut self, target: &mut Target, input: &KeyboardInput) {
+        self.player.keyboard_input(input);
+
+        settings_keyboard_input(target, &mut self.toast_manager, input);
+
+        if input.state == ElementState::Released {
+            match input.virtual_keycode {
+                Some(VirtualKeyCode::Escape) => {
+                    target.proxy.send_event(NeothesiaEvent::GoBack);
+                }
+                Some(VirtualKeyCode::Space) => {
+                    self.player.pause_resume();
+                }
+                Some(VirtualKeyCode::R) => {
+                    self.restart(target);
+                }
+                Some(
+                    key @ (VirtualKeyCode::LBracket
+                    | VirtualKeyCode::RBracket
+                    | VirtualKeyCode::L
+                    | VirtualKeyCode::A),
+                ) => {
+                    self.loop_keyboard_input(target, key);
+                }
+                Some(VirtualKeyCode::Return) if self.player.percentage() >= 1.0 => {
+                    self.restart(target);
+                }
+                _ => {}
+            }
+        }
+
+    }
+
     fn window_event(&mut self, target: &mut Target, event: &WindowEvent) {
         use winit::event::WindowEvent::*;
-        use winit::event::{ElementState, VirtualKeyCode};
-
-        match &event {
-            KeyboardInput { input, .. } => {
-                self.player.keyboard_input(input);
-
-                settings_keyboard_input(target, &mut self.toast_manager, input);
-
-                if input.state == ElementState::Released {
-                    match input.virtual_keycode {
-                        Some(VirtualKeyCode::Escape) => {
-                            target.proxy.send_event(NeothesiaEvent::GoBack);
-                        }
-                        Some(VirtualKeyCode::Space) => {
-                            self.player.pause_resume();
-                        }
-                        Some(VirtualKeyCode::R) => {
-                            self.restart(target);
-                        }
-                        Some(
-                            key @ (VirtualKeyCode::LBracket
-                            | VirtualKeyCode::RBracket
-                            | VirtualKeyCode::L
-                            | VirtualKeyCode::A),
-                        ) => {
-                            self.loop_keyboard_input(target, key);
-                        }
-                        Some(VirtualKeyCode::Return) if self.player.percentage() >= 1.0 => {
-                            self.restart(target);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            MouseInput { state, button, .. } => {
+            match &event {
+                        MouseInput { state, button, .. } => {
                 use winit::event::{ElementState, MouseButton};
                 let control = self.control_at_cursor(target);
                 match (control, state, button) {
@@ -874,8 +857,6 @@ fn settings_keyboard_input(
     toast_manager: &mut ToastManager,
     input: &KeyboardInput,
 ) {
-    use winit::event::{ElementState, VirtualKeyCode};
-
     if input.state != ElementState::Released {
         return;
     }

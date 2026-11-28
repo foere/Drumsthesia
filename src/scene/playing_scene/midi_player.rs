@@ -3,8 +3,10 @@ use midly::MidiMessage;
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 use winit::{
     dpi::PhysicalPosition,
-    event::{ElementState, KeyboardInput, MouseButton},
+    event::{ElementState, MouseButton},
 };
+
+use crate::utils::keys::KeyboardInput;
 
 mod rewind_controler;
 use rewind_controler::RewindController;

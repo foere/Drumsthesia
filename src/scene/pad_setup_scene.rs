@@ -9,8 +9,8 @@ use std::{
 use lib_midi::MidiEvent;
 use midly::MidiMessage;
 use neothesia_pipelines::quad::{QuadInstance, QuadPipeline};
-use wgpu_glyph::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
-use winit::event::{ElementState, VirtualKeyCode, WindowEvent};
+use crate::ui::text::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
+use crate::utils::keys::{ElementState, KeyboardInput, VirtualKeyCode};
 
 use super::{
     playing_scene::midi_mapping::{
@@ -446,29 +446,12 @@ impl Scene for PadSetupScene {
     }
 
     fn render(&mut self, target: &mut Target, view: &wgpu::TextureView) {
-        let mut render_pass = target
-            .gpu
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: true,
-                    },
-                })],
-                depth_stencil_attachment: None,
-            });
+        let mut render_pass = target.gpu.load_pass(view);
         self.quad_pipeline
             .render(&target.transform_uniform, &mut render_pass);
     }
 
-    fn window_event(&mut self, target: &mut Target, event: &WindowEvent) {
-        let WindowEvent::KeyboardInput { input, .. } = event else {
-            return;
-        };
+    fn keyboard_input(&mut self, target: &mut Target, input: &KeyboardInput) {
         if input.state != ElementState::Pressed {
             return;
         }

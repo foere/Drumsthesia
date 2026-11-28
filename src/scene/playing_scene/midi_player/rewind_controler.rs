@@ -1,7 +1,9 @@
 use winit::{
     dpi::PhysicalPosition,
-    event::{ElementState, KeyboardInput, MouseButton, VirtualKeyCode},
+    event::{ElementState, MouseButton},
 };
+
+use crate::utils::keys::{KeyboardInput, VirtualKeyCode};
 
 use super::MidiPlayer;
 use crate::target::Target;

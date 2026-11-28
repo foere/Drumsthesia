@@ -30,7 +30,7 @@ Goal: a free, open-source drum practice app for electronic kits. The core loop i
 - [x] On-screen control buttons on the playing screen
 - [x] Open Guitar Pro files directly (.gp3/.gp4/.gp5/.gpx/.gp), with repeats, endings, tempo and meter changes. Uses the `guitarpro` crate, vendored with a patch for GP7+ drum kits.
 - [ ] MusicXML / MuseScore files: the parser reads them, but drops unpitched drum notes, so this needs work in the parser first.
-- [ ] Upgrade the UI stack: iced, wgpu and winit are pinned to 2023 versions. This is a large rewrite of the menu and rendering code, best done as its own project.
+- [x] Upgrade the UI stack to iced 0.14, wgpu 27 and winit 0.30, with text through cryoglyph (iced's glyphon fork) replacing the abandoned wgpu_glyph. Done on branch `feat/ui-upgrade`.
 - [ ] More lessons, ideally designed with a drum teacher
 
 ## Later / ideas

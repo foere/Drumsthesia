@@ -1,6 +1,6 @@
 use winit::dpi::LogicalPosition;
 use winit::dpi::PhysicalPosition;
-use winit::event::ModifiersState;
+use super::keys::Modifiers;
 
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
@@ -18,7 +18,7 @@ pub struct WindowState {
 
     pub focused: bool,
 
-    pub modifers_state: ModifiersState,
+    pub modifers_state: Modifiers,
 }
 
 impl WindowState {
@@ -40,7 +40,7 @@ impl WindowState {
 
             focused: false,
 
-            modifers_state: ModifiersState::default(),
+            modifers_state: Modifiers::default(),
         }
     }
 
@@ -74,7 +74,7 @@ impl WindowState {
 
             focused: false,
 
-            modifers_state: ModifiersState::default(),
+            modifers_state: Modifiers::default(),
         }
     }
 
@@ -84,14 +84,10 @@ impl WindowState {
                 self.physical_size = *ps;
                 self.logical_size = ps.to_logical(self.scale_factor);
             }
-            WindowEvent::ScaleFactorChanged {
-                scale_factor,
-                new_inner_size,
-            } => {
-                self.physical_size = **new_inner_size;
-                self.logical_size = new_inner_size.to_logical(self.scale_factor);
-
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                // A Resized event with the new physical size follows.
                 self.scale_factor = *scale_factor;
+                self.logical_size = self.physical_size.to_logical(self.scale_factor);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_physical_position = *position;
@@ -100,8 +96,8 @@ impl WindowState {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
             }
-            WindowEvent::ModifiersChanged(state) => {
-                self.modifers_state = *state;
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifers_state = Modifiers(modifiers.state());
             }
             _ => {}
         }

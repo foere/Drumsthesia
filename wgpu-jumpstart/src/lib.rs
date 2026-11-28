@@ -15,7 +15,7 @@ mod transform_uniform;
 pub use wgpu;
 pub use {
     color::Color,
-    gpu::{default_backends, Gpu, Surface},
+    gpu::{surface_target, Gpu, Surface},
     instances::Instances,
     render_pipeline_builder::RenderPipelineBuilder,
     shape::Shape,

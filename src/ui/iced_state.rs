@@ -1,44 +1,51 @@
-use iced_graphics::Color;
-use iced_native::mouse;
-use iced_native::user_interface::{self, UserInterface};
-use iced_native::{Command, Event, Size};
+//! Runs an iced "program" (view + update) inside our own window and renderer.
 
-use super::{iced_clipboard::DummyClipboard, iced_conversion};
+use futures::future::BoxFuture;
+use iced_runtime::user_interface::{self, UserInterface};
+use iced_wgpu::core::{clipboard, mouse, renderer, Color, Event, Size, Theme};
+
 use crate::target::Target;
 
-pub type Element<'a, M> = iced_native::Element<'a, M, iced_wgpu::Renderer>;
+pub type Element<'a, M> = iced_wgpu::core::Element<'a, M, Theme, iced_wgpu::Renderer>;
 
-/// The core of a user interface application following The Elm Architecture.
+/// Background work a [`Program`] asks for (e.g. file dialogs); each future's
+/// output is fed back to [`Program::update`].
+pub struct Command<M>(pub Vec<BoxFuture<'static, M>>);
+
+impl<M> Command<M> {
+    pub fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn perform<T: 'static>(
+        future: impl std::future::Future<Output = T> + Send + 'static,
+        f: impl FnOnce(T) -> M + Send + 'static,
+    ) -> Self
+    where
+        M: 'static,
+    {
+        Self(vec![Box::pin(async move { f(future.await) })])
+    }
+
+    pub fn batch(commands: impl IntoIterator<Item = Self>) -> Self {
+        Self(commands.into_iter().flat_map(|c| c.0).collect())
+    }
+}
+
+/// A user interface following The Elm Architecture.
 pub trait Program: Sized {
-    /// The type of __messages__ your [`Program`] will produce.
     type Message: std::fmt::Debug + Send;
 
-    /// Handles a __message__ and updates the state of the [`Program`].
-    ///
-    /// This is where you define your __update logic__. All the __messages__,
-    /// produced by either user interactions or commands, will be handled by
-    /// this method.
-    ///
-    /// Any [`Command`] returned will be executed immediately in the
-    /// background by shells.
     fn update(&mut self, target: &mut Target, message: Self::Message) -> Command<Self::Message>;
 
-    /// Returns the widgets to display in the [`Program`].
-    ///
-    /// These widgets can produce __messages__ based on user interaction.
     fn view(&self) -> Element<'_, Self::Message>;
 
-    fn keyboard_input(&self, _event: &iced_native::keyboard::Event) -> Option<Self::Message> {
+    fn keyboard_input(&self, _event: &iced_wgpu::core::keyboard::Event) -> Option<Self::Message> {
         None
     }
 }
 
-/// The execution state of a [`Program`]. It leverages caching, event
-/// processing, and rendering primitive storage.
-pub struct State<P>
-where
-    P: Program + 'static,
-{
+pub struct State<P: Program + 'static> {
     program: P,
     cache: Option<user_interface::Cache>,
     queued_events: Vec<Event>,
@@ -46,20 +53,10 @@ where
     mouse_interaction: mouse::Interaction,
 }
 
-impl<P> State<P>
-where
-    P: Program + 'static,
-{
-    /// Creates a new [`State`] with the provided [`Program`], initializing its
-    /// primitive with the given logical bounds and renderer.
-    pub fn new(mut program: P, bounds: Size, renderer: &mut iced_wgpu::Renderer) -> Self {
-        let user_interface = build_user_interface(
-            &mut program,
-            user_interface::Cache::default(),
-            renderer,
-            bounds,
-        );
-
+impl<P: Program + 'static> State<P> {
+    pub fn new(program: P, bounds: Size, renderer: &mut iced_wgpu::Renderer) -> Self {
+        let user_interface =
+            UserInterface::build(program.view(), bounds, user_interface::Cache::default(), renderer);
         let cache = Some(user_interface.into_cache());
 
         State {
@@ -71,122 +68,95 @@ where
         }
     }
 
-    /// Returns a reference to the [`Program`] of the [`State`].
     pub fn program(&self) -> &P {
         &self.program
     }
 
-    /// Queues an event in the [`State`] for processing during an [`update`].
-    ///
-    /// [`update`]: Self::update
     pub fn queue_event(&mut self, event: Event) {
         self.queued_events.push(event);
     }
 
-    /// Queues a message in the [`State`] for processing during an [`update`].
-    ///
-    /// [`update`]: Self::update
     pub fn queue_message(&mut self, message: P::Message) {
         self.queued_messages.push(message);
     }
 
-    /// Returns whether the event queue of the [`State`] is empty or not.
     pub fn is_queue_empty(&self) -> bool {
         self.queued_events.is_empty() && self.queued_messages.is_empty()
     }
 
-    /// Returns the current [`mouse::Interaction`] of the [`State`].
     pub fn mouse_interaction(&self) -> mouse::Interaction {
         self.mouse_interaction
     }
 
-    /// Processes all the queued events and messages, rebuilding and redrawing
-    /// the widgets of the linked [`Program`] if necessary.
-    ///
-    /// Returns the [`Command`] obtained from [`Program`] after updating it,
-    /// only if an update was necessary.
-    pub fn update(&mut self, target: &mut Target) -> Option<Command<P::Message>> {
-        let clipboard = &mut DummyClipboard {};
-
+    /// Process queued events and messages, then lay out and draw the UI.
+    pub fn update(&mut self, target: &mut Target) -> Command<P::Message> {
         let bounds = target.iced_manager.viewport.logical_size();
-        let cursor_position = iced_conversion::cursor_position(
-            target.window_state.cursor_physical_position,
-            target.iced_manager.viewport.scale_factor(),
-        );
+        let p = target.window_state.cursor_logical_position;
+        let cursor = mouse::Cursor::Available(iced_wgpu::core::Point::new(p.x, p.y));
+        let renderer = &mut target.iced_manager.renderer;
 
-        let mut user_interface = build_user_interface(
-            &mut self.program,
-            self.cache.take().unwrap(),
-            &mut target.iced_manager.renderer,
+        let mut user_interface = UserInterface::build(
+            self.program.view(),
             bounds,
+            self.cache.take().unwrap_or_default(),
+            renderer,
         );
 
         let mut messages = Vec::new();
-
         let _ = user_interface.update(
             &self.queued_events,
-            cursor_position,
-            &mut target.iced_manager.renderer,
-            clipboard,
+            cursor,
+            renderer,
+            &mut clipboard::Null,
             &mut messages,
         );
-
-        messages.append(&mut self.queued_messages);
         self.queued_events.clear();
+        messages.append(&mut self.queued_messages);
 
-        if messages.is_empty() {
-            self.mouse_interaction = user_interface.draw(
-                &mut target.iced_manager.renderer,
-                &iced_wgpu::Theme::Dark,
-                &iced_native::renderer::Style {
-                    text_color: Color::WHITE,
-                },
-                cursor_position,
-            );
-
+        let commands = if messages.is_empty() {
             self.cache = Some(user_interface.into_cache());
-
-            None
+            Command::none()
         } else {
-            // When there are messages, we are forced to rebuild twice
-            // for now :^)
-            let temp_cache = user_interface.into_cache();
-
-            let commands = messages
+            let cache = user_interface.into_cache();
+            let commands: Vec<_> = messages
                 .into_iter()
-                .map(|message| self.program.update(target, message));
+                .map(|message| self.program.update(target, message))
+                .collect();
+            self.cache = Some(cache);
+            Command::batch(commands)
+        };
 
-            let commands = Command::batch(commands);
-
-            let mut user_interface = build_user_interface(
-                &mut self.program,
-                temp_cache,
-                &mut target.iced_manager.renderer,
-                bounds,
-            );
-
-            self.mouse_interaction = user_interface.draw(
-                &mut target.iced_manager.renderer,
-                &iced_wgpu::Theme::Dark,
-                &iced_native::renderer::Style {
-                    text_color: Color::WHITE,
-                },
-                cursor_position,
-            );
-
-            self.cache = Some(user_interface.into_cache());
-
-            Some(commands)
+        // Rebuild with the updated program and draw it.
+        let renderer = &mut target.iced_manager.renderer;
+        let mut user_interface = UserInterface::build(
+            self.program.view(),
+            bounds,
+            self.cache.take().unwrap_or_default(),
+            renderer,
+        );
+        // A redraw request lets widgets report hover state.
+        let (state, _) = user_interface.update(
+            &[Event::Window(iced_wgpu::core::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))],
+            cursor,
+            renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        if let user_interface::State::Updated { mouse_interaction, .. } = state {
+            self.mouse_interaction = mouse_interaction;
         }
-    }
-}
+        user_interface.draw(
+            renderer,
+            &Theme::Dark,
+            &renderer::Style {
+                text_color: Color::WHITE,
+            },
+            cursor,
+        );
+        self.cache = Some(user_interface.into_cache());
 
-fn build_user_interface<'a, P: Program>(
-    program: &'a mut P,
-    cache: user_interface::Cache,
-    renderer: &mut iced_wgpu::Renderer,
-    size: Size,
-) -> UserInterface<'a, P::Message, iced_wgpu::Renderer> {
-    let view = program.view();
-    UserInterface::build(view, size, cache, renderer)
+        commands
+    }
 }

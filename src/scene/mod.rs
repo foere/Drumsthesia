@@ -14,6 +14,8 @@ use std::time::Duration;
 use lib_midi::MidiEvent;
 use winit::event::WindowEvent;
 
+use crate::utils::keys::KeyboardInput;
+
 pub trait Scene {
     fn scene_type(&self) -> SceneType;
 
@@ -24,6 +26,7 @@ pub trait Scene {
     fn update(&mut self, target: &mut Target, delta: Duration);
     fn render(&mut self, target: &mut Target, view: &wgpu::TextureView);
     fn window_event(&mut self, _target: &mut Target, _event: &WindowEvent) {}
+    fn keyboard_input(&mut self, _target: &mut Target, _input: &KeyboardInput) {}
     fn midi_event(&mut self, _target: &mut Target, _event: &MidiEvent) {}
     fn main_events_cleared(&mut self, _target: &mut Target) {}
 }

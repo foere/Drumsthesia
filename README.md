@@ -102,6 +102,7 @@ Hey, you're already jammin' with Drumsthesia - why not help us make it even bett
 
  - Clone the repository: `git clone https://github.com/rwtnb/Drumsthesia.git`
  - Navigate to the project directory: `cd Drumsthesia`
+ - On Linux, install the build dependencies first, e.g. on Ubuntu/Debian: `sudo apt install libasound2-dev libgtk-3-dev libudev-dev`. The app also needs `libxkbcommon-x11` at runtime, which desktop systems already have.
  - Build the project: `cargo build --release`
  - Or just run: `cargo run --release`
 

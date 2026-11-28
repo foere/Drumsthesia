@@ -11,11 +11,15 @@ use wgpu_jumpstart::{Gpu, Uniform};
 #[cfg(feature = "app")]
 use crate::ui::IcedManager;
 #[cfg(feature = "app")]
+use std::sync::Arc;
+#[cfg(feature = "app")]
 use winit::window::Window;
 
 pub struct Target {
     #[cfg(feature = "app")]
-    pub window: Window,
+    pub window: Arc<Window>,
+    /// Pixel format of the window's surface.
+    pub surface_format: wgpu::TextureFormat,
     #[cfg(feature = "app")]
     pub iced_manager: IcedManager,
 
@@ -36,10 +40,11 @@ pub struct Target {
 
 impl Target {
     pub fn new(
-        #[cfg(feature = "app")] window: Window,
+        #[cfg(feature = "app")] window: Arc<Window>,
         window_state: WindowState,
         proxy: EventLoopProxy,
         gpu: Gpu,
+        surface_format: wgpu::TextureFormat,
     ) -> Self {
         let transform_uniform = Uniform::new(
             &gpu.device,
@@ -47,11 +52,14 @@ impl Target {
             wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
         );
 
-        let text_renderer = TextRenderer::new(&gpu);
+        let text_renderer = TextRenderer::new(&gpu, surface_format);
 
         #[cfg(feature = "app")]
         let iced_manager = IcedManager::new(
+            &gpu.adapter,
             &gpu.device,
+            &gpu.queue,
+            surface_format,
             (
                 window_state.physical_size.width,
                 window_state.physical_size.height,
@@ -77,6 +85,7 @@ impl Target {
         Self {
             #[cfg(feature = "app")]
             window,
+            surface_format,
             #[cfg(feature = "app")]
             iced_manager,
 

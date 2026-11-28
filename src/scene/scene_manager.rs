@@ -48,6 +48,10 @@ impl SceneManager {
         self.scene.window_event(target, event)
     }
 
+    pub fn keyboard_input(&mut self, target: &mut Target, input: &crate::utils::keys::KeyboardInput) {
+        self.scene.keyboard_input(target, input)
+    }
+
     pub fn midi_event(&mut self, target: &mut Target, event: &MidiEvent) {
         self.scene.midi_event(target, event)
     }

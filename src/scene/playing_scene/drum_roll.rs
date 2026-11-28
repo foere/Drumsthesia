@@ -4,7 +4,10 @@ use crate::{
 };
 
 use neothesia_pipelines::quad::{QuadInstance, QuadPipeline};
-use wgpu_glyph::{GlyphBrush, Section};
+use crate::ui::{
+    text::{HorizontalAlign, Layout, Section, Text, VerticalAlign},
+    TextRenderer,
+};
 
 use wgpu_jumpstart::Gpu;
 
@@ -174,7 +177,7 @@ impl DrumRoll {
         self.should_reupload = false;
     }
 
-    pub fn update(&mut self, queue: &wgpu::Queue, brush: &mut GlyphBrush<()>) {
+    pub fn update(&mut self, queue: &wgpu::Queue, text: &mut TextRenderer) {
         if self.should_reupload {
             self.reupload(queue);
         }
@@ -185,24 +188,23 @@ impl DrumRoll {
 
             let mut size = h * 0.1;
             let mut screen_position = (x + w / 3.0 - size, y + h - size);
-            let mut layout = wgpu_glyph::Layout::default()
-                .h_align(wgpu_glyph::HorizontalAlign::Right)
-                .v_align(wgpu_glyph::VerticalAlign::Bottom);
+            let mut layout = Layout::default()
+                .h_align(HorizontalAlign::Right)
+                .v_align(VerticalAlign::Bottom);
 
             if self.is_vertical_layout {
                 size = w * 0.1;
                 screen_position = (x + w / 2.0, h - (h / 5.0) + size);
-                layout = wgpu_glyph::Layout::default_wrap()
-                    .h_align(wgpu_glyph::HorizontalAlign::Center)
-                    .v_align(wgpu_glyph::VerticalAlign::Top)
+                layout = Layout::default_wrap()
+                    .h_align(HorizontalAlign::Center)
+                    .v_align(VerticalAlign::Top)
             }
 
-            brush.queue(Section {
+            text.queue_text(Section {
                 screen_position,
-                text: vec![wgpu_glyph::Text::new(lane.label().to_uppercase().as_str())
+                text: vec![Text::new(lane.label().to_uppercase().as_str())
                     .with_color([1.0, 1.0, 1.0, 0.2])
                     .with_scale(size)],
-                bounds: (w, h),
                 layout,
             })
         }
