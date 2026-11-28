@@ -2,10 +2,11 @@ mod midi;
 pub mod playback;
 mod track;
 mod utils;
-mod metronome;
+pub mod metronome;
+mod beat_grid;
 
 pub use midly;
-pub use {midi::*, playback::*, track::*, utils::*};
+pub use {beat_grid::*, midi::*, playback::*, track::*, utils::*};
 
 #[cfg(test)]
 mod tests {
@@ -32,7 +33,24 @@ mod tests {
         let gap = (hats[1].start - hats[0].start).as_secs_f32();
         assert!((gap - 0.3).abs() < 0.001, "gap was {gap}");
 
-        // A metronome track is generated on channel 15.
-        assert!(midi.merged_track.events.iter().any(|e| e.channel == 15));
+        // A metronome track is generated on channel 15, one click per beat.
+        let clicks = midi
+            .merged_track
+            .events
+            .iter()
+            .filter(|e| e.channel == 15 && matches!(e.message, midly::MidiMessage::NoteOn { .. }))
+            .count();
+        assert_eq!(clicks, 32, "8 bars of 4/4");
+
+        // Beat grid: 0.6s per beat at 100bpm, bars every 4 beats (default 4/4).
+        let grid = &midi.grid;
+        assert!((grid.first_beat_duration().as_secs_f32() - 0.6).abs() < 0.001);
+        assert!(grid.beats[0].is_bar_start && grid.beats[4].is_bar_start);
+        assert!(!grid.beats[1].is_bar_start);
+        assert_eq!(grid.beats[4].bar, 2);
+        assert!((grid.tempo_at(std::time::Duration::from_secs(3)) - 100.0).abs() < 0.01);
+        assert_eq!(grid.time_signature_at(std::time::Duration::ZERO), (4, 4));
+        assert_eq!(midi.name, "beat");
+        assert_eq!(midi.id.len(), 16);
     }
 }

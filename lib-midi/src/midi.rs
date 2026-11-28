@@ -1,16 +1,33 @@
-use crate::{utils, MidiTrack, metronome::add_metronome};
+use crate::{metronome::add_metronome, utils, BeatGrid, MidiTrack};
 use midly::{Format, Smf, Timing};
 use std::{fs, path::Path};
+
+/// FNV-1a: a small, stable hash used to identify a song across runs.
+fn fnv1a(data: &[u8]) -> u64 {
+    data.iter().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ *b as u64).wrapping_mul(0x100000001b3)
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct Midi {
     pub format: Format,
     pub tracks: Vec<MidiTrack>,
     pub merged_track: MidiTrack,
+    pub grid: BeatGrid,
+    /// File name without extension, for display.
+    pub name: String,
+    /// Stable identifier of the file contents (hex), e.g. for best scores.
+    pub id: String,
 }
 
 impl Midi {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        let path = path.as_ref();
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let data = match fs::read(path) {
             Ok(buff) => buff,
             Err(_) => return Err(String::from("Could Not Open File")),
@@ -52,7 +69,8 @@ impl Midi {
             }
         }
 
-        let mut merged_track = add_metronome(merged_track, &tempo_track, u_per_quarter_note);
+        let grid = BeatGrid::build(&smf.tracks, &tempo_track, u_per_quarter_note);
+        let mut merged_track = add_metronome(merged_track, &grid);
 
         merged_track.notes.sort_by_key(|n| n.start);
         merged_track.events.sort_by_key(|n| n.timestamp);
@@ -66,6 +84,9 @@ impl Midi {
             format: smf.header.format,
             tracks,
             merged_track,
+            grid,
+            name,
+            id: format!("{:016x}", fnv1a(&data)),
         })
     }
 }

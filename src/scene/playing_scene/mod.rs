@@ -15,7 +15,7 @@ use self::{
 
 use super::{Scene, SceneType};
 use crate::{
-    config::PlayingSceneLayout,
+    config::{BestScore, PlayingSceneLayout},
     practice_loop::{AutoSpeedUp, PracticeLoop},
     scoring::{HitResult, Judgement, Scorer, TimingWindows},
     target::Target,
@@ -54,6 +54,9 @@ pub struct PlayingScene {
     /// accepted for a short grace period before remaining notes become misses.
     finished_at: Option<Instant>,
     practice_loop: PracticeLoop,
+    /// Best score before this run, and whether this run beat it.
+    previous_best: Option<BestScore>,
+    new_best: bool,
 }
 
 /// Format song-clock seconds as m:ss.s
@@ -119,6 +122,12 @@ impl PlayingScene {
             last_time,
             last_hit: None,
             finished_at: None,
+            previous_best: target
+                .config
+                .best_scores
+                .get(&target.midi_file.as_ref().unwrap().id)
+                .cloned(),
+            new_best: false,
             practice_loop: PracticeLoop::new(
                 target.config.auto_speed_up.then(AutoSpeedUp::default),
             ),
@@ -192,6 +201,39 @@ impl PlayingScene {
         }
     }
 
+    fn best_for_song(&self, target: &Target) -> Option<BestScore> {
+        let id = &target.midi_file.as_ref().unwrap().id;
+        target.config.best_scores.get(id).cloned()
+    }
+
+    fn scorer_finalized(&self) -> bool {
+        let stats = self.scorer.stats();
+        stats.judged() == stats.total_notes
+    }
+
+    /// Save this run as the song's best if it was a complete run and beat it.
+    fn record_best(&mut self, target: &mut Target) {
+        let stats = self.scorer.stats();
+        if self.practice_loop.is_active() || self.scorer.skipped_any() || stats.judged() == 0 {
+            return;
+        }
+        let midi = target.midi_file.as_ref().unwrap();
+        let run = BestScore {
+            name: midi.name.clone(),
+            accuracy: stats.accuracy(),
+            score: stats.score,
+            speed: target.config.speed_multiplier,
+        };
+        if self
+            .previous_best
+            .as_ref()
+            .map_or(true, |best| run.is_better_than(best))
+        {
+            target.config.best_scores.insert(midi.id.clone(), run);
+            self.new_best = true;
+        }
+    }
+
     fn song_time(&self, target: &Target) -> f32 {
         self.player.time_without_lead_in() + target.config.playback_offset
     }
@@ -202,6 +244,8 @@ impl PlayingScene {
         self.played_notes.clear();
         self.last_hit = None;
         self.finished_at = None;
+        self.previous_best = self.best_for_song(target);
+        self.new_best = false;
         self.last_time = self.song_time(target);
         self.marks
             .resize(target, self.drum_roll.lanes(), &self.played_notes);
@@ -231,8 +275,9 @@ impl PlayingScene {
 
         if self.player.percentage() >= 1.0 {
             let finished_at = *self.finished_at.get_or_insert_with(Instant::now);
-            if finished_at.elapsed() > Duration::from_millis(300) {
+            if finished_at.elapsed() > Duration::from_millis(300) && !self.scorer_finalized() {
                 self.scorer.advance(f32::INFINITY, 1.0);
+                self.record_best(target);
             }
         } else {
             self.finished_at = None;
@@ -307,6 +352,57 @@ impl PlayingScene {
             });
         }
 
+        // Song info, top centre (upstream #14).
+        {
+            let midi = target.midi_file.as_ref().unwrap();
+            let now = Duration::from_secs_f32(self.player.time_without_lead_in().max(0.0));
+            let bpm = midi.grid.tempo_at(now);
+            let (num, den) = midi.grid.time_signature_at(now);
+            let speed = target.config.speed_multiplier;
+            let tempo = if (speed - 1.0).abs() < 0.001 {
+                format!("{:.0} BPM", bpm)
+            } else {
+                format!("{:.0} BPM ({:.0}% speed → {:.0})", bpm, speed * 100.0, bpm * speed)
+            };
+            let mut info = format!("{}   ·   {}   ·   {}/{}", midi.name, tempo, num, den);
+            if let Some(best) = &self.previous_best {
+                info += &format!("   ·   Best {:.0}%", best.accuracy);
+            }
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new(&info)
+                    .with_color([0.8, 0.8, 0.8, 1.0])
+                    .with_scale(18.0)],
+                screen_position: (window_w / 2.0, window_h - 12.0),
+                layout: Layout::default_single_line()
+                    .h_align(HorizontalAlign::Center)
+                    .v_align(VerticalAlign::Bottom),
+                ..Default::default()
+            });
+        }
+
+        // Big count-in number (upstream #13).
+        if let Some(n) = self
+            .player
+            .count_in()
+            .and_then(|c| c.number_at(self.player.time_without_lead_in()))
+        {
+            let pos = if target.config.layout == PlayingSceneLayout::Vertical {
+                (window_w / 2.0, window_h / 2.0)
+            } else {
+                (window_w * 2.0 / 3.0, window_h / 2.0)
+            };
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new(&n.to_string())
+                    .with_color([1.0, 1.0, 1.0, 0.85])
+                    .with_scale(120.0)],
+                screen_position: pos,
+                layout: Layout::default_single_line()
+                    .h_align(HorizontalAlign::Center)
+                    .v_align(VerticalAlign::Center),
+                ..Default::default()
+            });
+        }
+
         // Judgement flash next to the hit line.
         if let Some((hit, at)) = &self.last_hit {
             let age = at.elapsed().as_secs_f32();
@@ -354,6 +450,18 @@ impl PlayingScene {
             ];
             if let Some(t) = stats.tendency() {
                 lines.push(t);
+            }
+            if self.new_best {
+                lines.push("New personal best!".to_string());
+            } else if let Some(best) = &self.previous_best {
+                lines.push(format!(
+                    "Personal best {:.1}% at {:.0}% speed",
+                    best.accuracy,
+                    best.speed * 100.0
+                ));
+            }
+            if self.practice_loop.is_active() || self.scorer.skipped_any() {
+                lines.push("(Looped or skipped runs don't count towards your best)".to_string());
             }
             lines.push(String::new());
             lines.push("Enter / R: play again     Esc: back to menu".to_string());

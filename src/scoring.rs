@@ -280,6 +280,12 @@ impl Scorer {
         self.max_combo = 0;
     }
 
+    /// True if any notes were jumped over by seeking forward, i.e. this
+    /// wasn't a complete run of the song.
+    pub fn skipped_any(&self) -> bool {
+        self.notes.iter().any(|n| n.state == NoteState::Skipped)
+    }
+
     pub fn stats(&self) -> Stats {
         self.stats_for(|_| true, self.extra)
     }

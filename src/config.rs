@@ -39,6 +39,24 @@ pub struct ColorSchema {
     pub beige: (u8, u8, u8),
 }
 
+/// Best complete run of a song.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BestScore {
+    pub name: String,
+    pub accuracy: f32,
+    pub score: u32,
+    pub speed: f32,
+}
+
+impl BestScore {
+    /// Faster runs beat slower ones; at the same speed, higher accuracy wins.
+    pub fn is_better_than(&self, other: &BestScore) -> bool {
+        let speed = (self.speed * 100.0).round() as i32;
+        let other_speed = (other.speed * 100.0).round() as i32;
+        speed > other_speed || (speed == other_speed && self.accuracy > other.accuracy)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Config {
     #[serde(default = "default_speed_multiplier")]
@@ -92,6 +110,14 @@ pub struct Config {
     /// When looping a section, raise the speed after each clean pass.
     #[serde(default)]
     pub auto_speed_up: bool,
+
+    /// Play one bar of metronome clicks before the song starts.
+    #[serde(default = "default_true")]
+    pub count_in: bool,
+
+    /// Best complete run per song, keyed by the song's content hash.
+    #[serde(default)]
+    pub best_scores: BTreeMap<String, BestScore>,
 }
 
 impl Default for Config {
@@ -135,6 +161,8 @@ impl Config {
             soundfont_path: None,
             input_note_map: default_input_note_map(),
             auto_speed_up: false,
+            count_in: true,
+            best_scores: BTreeMap::new(),
         })
     }
 
@@ -236,4 +264,29 @@ pub fn default_input_note_map() -> BTreeMap<u8, u8> {
         // Roland TD-series floor tom rim.
         (58, 41),
     ])
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BestScore;
+
+    fn best(accuracy: f32, speed: f32) -> BestScore {
+        BestScore {
+            name: "song".into(),
+            accuracy,
+            score: 0,
+            speed,
+        }
+    }
+
+    #[test]
+    fn faster_runs_rank_higher() {
+        assert!(best(80.0, 1.0).is_better_than(&best(99.0, 0.75)));
+        assert!(best(95.0, 0.75).is_better_than(&best(90.0, 0.75)));
+        assert!(!best(90.0, 0.75).is_better_than(&best(90.0, 0.75)));
+    }
 }
