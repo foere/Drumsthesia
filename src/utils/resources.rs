@@ -16,9 +16,22 @@ fn xdg_config() -> Option<PathBuf> {
         .or_else(|| home().map(|h| h.join(".config").join("neothesia")))
 }
 
+const SF2_NAME: &str = "Arachno SoundFont - Version 1.0.sf2";
+
+/// The soundfont placed next to the executable, if any.
+#[allow(dead_code)] // unused on macOS, where it lives in the app bundle
+fn sf2_next_to_exe() -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?.parent()?.join(SF2_NAME);
+    path.exists().then_some(path)
+}
+
 pub fn default_sf2() -> Option<PathBuf> {
     #[cfg(all(target_family = "unix", not(target_os = "macos")))]
     {
+        if let Some(path) = sf2_next_to_exe() {
+            return Some(path);
+        }
+
         if let Some(path) = xdg_config().map(|p| p.join("Arachno SoundFont - Version 1.0.sf2")) {
             if path.exists() {
                 return Some(path);
@@ -34,7 +47,7 @@ pub fn default_sf2() -> Option<PathBuf> {
     }
 
     #[cfg(target_os = "windows")]
-    return Some(PathBuf::from("./Arachno SoundFont - Version 1.0.sf2"));
+    return sf2_next_to_exe().or_else(|| Some(PathBuf::from(SF2_NAME)));
 
     #[cfg(target_os = "macos")]
     return bundled_resource_path("Arachno SoundFont - Version 1.0", "sf2").map(PathBuf::from);

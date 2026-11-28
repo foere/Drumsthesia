@@ -47,9 +47,17 @@ impl SynthBackend {
             })
             .unwrap();
 
-            let mut file = std::fs::File::open(path).unwrap();
-            let font = oxisynth::SoundFont::load(&mut file).unwrap();
-            synth.add_font(font, true);
+            // A missing or corrupt soundfont (e.g. a Git LFS pointer file) must not
+            // crash the app; we just won't hear the built-in synth.
+            match std::fs::File::open(path)
+                .map_err(|e| format!("{e}"))
+                .and_then(|mut f| oxisynth::SoundFont::load(&mut f).map_err(|e| format!("{e:?}")))
+            {
+                Ok(font) => {
+                    synth.add_font(font, true);
+                }
+                Err(err) => log::error!("Could not load soundfont {:?}: {}", path, err),
+            }
             synth.set_sample_rate(sample_rate);
             synth.program_reset();
 
