@@ -4,6 +4,7 @@ mod track;
 mod utils;
 pub mod metronome;
 mod beat_grid;
+pub mod guitar_pro;
 
 pub use midly;
 pub use {beat_grid::*, midi::*, playback::*, track::*, utils::*};

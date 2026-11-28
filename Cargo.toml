@@ -72,3 +72,7 @@ objc = "0.2"
 [[bin]]
 name = "drumsthesia"
 required-features = ["app"]
+
+# Vendored with a patch for GP7+ drum tracks; see third_party/guitarpro/README.md.
+[patch.crates-io]
+guitarpro = { path = "third_party/guitarpro" }

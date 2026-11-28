@@ -56,9 +56,8 @@ Slow a song down to learn it, or speed it up to challenge yourself, with the on-
 Drumsthesia is incredibly easy to use! Here's a quick guide to get you started:
 
  - New to the app? Start with the built-in lessons under **Lessons & Songs**, and run **Pad Setup** once to set up your kit and calibrate latency.
- - For your own songs, download a GuitarPro (.gp5) file from the internet, such as from [songsterr.com](https://songsterr.io).
- - Export the file as a MIDI (.mid) file using GuitarPro or MuseScore. This will allow you to open the file in Drumsthesia.
- - Start Drumsthesia and open the MIDI file you just exported. The app will automatically isolate the notes of the drum track for you to play along with.
+ - For your own songs, use **Open File** with a Guitar Pro file (`.gp`, `.gp5`, `.gp4`, `.gp3`, `.gpx`), e.g. from [songsterr.com](https://songsterr.io), or a MIDI file (`.mid`). Repeats and 1st/2nd-time endings, tempo changes and time signatures are all handled, and the other instruments play along with you.
+ - The app automatically picks out the drum track for you to play along with.
  - Use the built-in metronome to help you keep in time, and adjust the volume of the drums and music separately to create the perfect practice environment.
  - If you need to customize your practice experience, you can mute your user drum notes or the guide notes, and even adjust the playback speed to your learning pace.
  - Enjoy!

@@ -31,6 +31,8 @@ Before you start, write down your OS, kit model (e.g. Roland TD-07, Alesis Nitro
 - [ ] **Looping**: set a loop with the on-screen buttons. Does it repeat cleanly and score each pass? Turn on auto speed-up (`A`) at 70% speed. Does it speed up after good passes?
 - [ ] **Best scores**: finish a lesson. Is your best shown in the library and the summary?
 
+- [ ] **Guitar Pro files**: open a few real `.gp5` / `.gp` tabs (e.g. from Songsterr) with Open File. Do the drums line up with the music, including after repeats and endings? Any file that fails to open, or sounds wrong?
+
 ## 5. General
 - [ ] Any crashes, freezes or audio glitches? Note what you were doing.
 - [ ] Anything confusing, or missing that you'd expect from apps like Melodics?

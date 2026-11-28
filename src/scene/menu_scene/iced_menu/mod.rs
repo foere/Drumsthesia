@@ -36,7 +36,8 @@ pub enum Message {
     SelectInput(InputDescriptor),
 
     OpenMidiFilePicker,
-    MidiFileLoaded(Option<lib_midi::Midi>),
+    /// None = dialog cancelled; Some(Err) = the file couldn't be opened.
+    MidiFileLoaded(Option<Result<lib_midi::Midi, String>>),
 
     OpenSoundFontPicker,
     SoundFontFileLoaded(Option<PathBuf>),
@@ -82,6 +83,8 @@ struct Data {
 
     /// (title, best accuracy) per built-in lesson.
     lessons: Vec<(String, Option<f32>)>,
+    /// Why the last file couldn't be opened, shown on the main page.
+    load_error: Option<String>,
     /// (name, best accuracy, path) per recently opened file.
     recent: Vec<(String, Option<f32>, PathBuf)>,
 }
@@ -144,6 +147,7 @@ impl AppUi {
                 logo_handle: ImageHandle::from_memory(include_bytes!("../img/banner.png").to_vec()),
                 lessons,
                 recent,
+                load_error: None,
             },
         }
     }
@@ -196,11 +200,21 @@ impl Program for AppUi {
                 self.data.is_loading = true;
                 return open_midi_file_picker(Message::MidiFileLoaded);
             }
-            Message::MidiFileLoaded(midi) => {
-                if let Some(midi) = midi {
-                    target.config.add_recent(&midi);
-                    self.data.recent = library_lists(&target.config).1;
-                    self.data.midi_file = Some(Rc::new(midi));
+            Message::MidiFileLoaded(result) => {
+                match result {
+                    Some(Ok(midi)) => {
+                        target.config.add_recent(&midi);
+                        self.data.recent = library_lists(&target.config).1;
+                        self.data.load_error = None;
+                        if midi.merged_track.notes.iter().any(|n| n.channel == 9) {
+                            self.data.midi_file = Some(Rc::new(midi));
+                        } else {
+                            self.data.load_error =
+                                Some(format!("\"{}\" has no drum track to play", midi.name));
+                        }
+                    }
+                    Some(Err(err)) => self.data.load_error = Some(err),
+                    None => {}
                 }
                 self.data.is_loading = false;
             }
@@ -447,6 +461,15 @@ impl<'a> Step {
             .align_items(Alignment::Center);
 
         let mut content = top_padded(column);
+
+        if let Some(err) = &data.load_error {
+            content = content.push(
+                container(text(format!("Couldn't open that file: {err}")).size(20))
+                    .width(Length::Fill)
+                    .center_x()
+                    .padding(10),
+            );
+        }
 
         if data.midi_file.is_some() {
             let guide_notes =
@@ -698,13 +721,18 @@ fn center_x<'a, MSG: 'a>(
 }
 
 fn open_midi_file_picker(
-    f: impl FnOnce(Option<lib_midi::Midi>) -> Message + 'static + Send,
+    f: impl FnOnce(Option<Result<lib_midi::Midi, String>>) -> Message + 'static + Send,
 ) -> Command<Message> where
 {
     Command::perform(
         async {
             let file = rfd::AsyncFileDialog::new()
-                .add_filter("midi", &["mid", "midi"])
+                .add_filter(
+                    "Songs (MIDI, Guitar Pro)",
+                    &["mid", "midi", "gp", "gp3", "gp4", "gp5", "gpx"],
+                )
+                .add_filter("MIDI", &["mid", "midi"])
+                .add_filter("Guitar Pro", &["gp", "gp3", "gp4", "gp5", "gpx"])
                 .pick_file()
                 .await;
 
@@ -720,13 +748,17 @@ fn open_midi_file_picker(
                             log::error!("{}", e);
                         }
 
-                        midi.ok()
+                        midi
                     });
 
-                if let Ok(thread) = thread {
-                    thread.join().await.ok().flatten()
-                } else {
-                    None
+                match thread {
+                    Ok(thread) => Some(
+                        thread
+                            .join()
+                            .await
+                            .unwrap_or_else(|_| Err("The file could not be read".to_string())),
+                    ),
+                    Err(e) => Some(Err(e.to_string())),
                 }
             } else {
                 log::info!("User canceled dialog");

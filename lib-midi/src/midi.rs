@@ -37,7 +37,27 @@ impl Midi {
             Ok(buff) => buff,
             Err(_) => return Err(String::from("Could Not Open File")),
         };
-        let mut midi = Self::from_bytes(name, &data)?;
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut midi = if crate::guitar_pro::is_guitar_pro_extension(&ext) {
+            let song = crate::guitar_pro::read_song(&data, &ext)?;
+            let name = if song.name.trim().is_empty() {
+                name
+            } else if song.artist.trim().is_empty() {
+                song.name.trim().to_string()
+            } else {
+                format!("{} - {}", song.artist.trim(), song.name.trim())
+            };
+            let smf = crate::guitar_pro::song_to_smf(&song);
+            let mut midi = Self::from_bytes(name, &smf)?;
+            // Identify the song by the original file, not the converted MIDI.
+            midi.id = format!("{:016x}", fnv1a(&data));
+            midi
+        } else {
+            Self::from_bytes(name, &data)?
+        };
         midi.path = Some(path.to_path_buf());
         Ok(midi)
     }

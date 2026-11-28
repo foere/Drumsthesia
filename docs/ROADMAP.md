@@ -28,7 +28,8 @@ Goal: a free, open-source drum practice app for electronic kits. The core loop i
 - [x] Tempo and time signature on screen, plus beat/bar grid lines in both layouts (upstream #14, #12)
 - [x] One-bar count-in (from upstream #13); metronome follows the time signature, including compound meters
 - [x] On-screen control buttons on the playing screen
-- [ ] Open Guitar Pro / MusicXML files directly, without exporting to MIDI first. Needs a GP5 parser; a sizeable piece of work.
+- [x] Open Guitar Pro files directly (.gp3/.gp4/.gp5/.gpx/.gp), with repeats, endings, tempo and meter changes. Uses the `guitarpro` crate, vendored with a patch for GP7+ drum kits.
+- [ ] MusicXML / MuseScore files: the parser reads them, but drops unpitched drum notes, so this needs work in the parser first.
 - [ ] Upgrade the UI stack: iced, wgpu and winit are pinned to 2023 versions. This is a large rewrite of the menu and rendering code, best done as its own project.
 - [ ] More lessons, ideally designed with a drum teacher
 
