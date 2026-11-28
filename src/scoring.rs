@@ -281,15 +281,25 @@ impl Scorer {
     }
 
     pub fn stats(&self) -> Stats {
+        self.stats_for(|_| true, self.extra)
+    }
+
+    /// Stats for notes with `start <= time <= end` only (e.g. one loop pass).
+    /// Extra hits aren't tracked by time, so they're excluded here.
+    pub fn stats_between(&self, start: f32, end: f32) -> Stats {
+        self.stats_for(|t| t >= start && t <= end, 0)
+    }
+
+    fn stats_for(&self, include: impl Fn(f32) -> bool, extra: u32) -> Stats {
         let mut stats = Stats {
-            extra: self.extra,
+            extra,
             combo: self.combo,
             max_combo: self.max_combo,
             ..Default::default()
         };
         let mut offset_sum = 0.0;
         let mut hits = 0u32;
-        for note in &self.notes {
+        for note in self.notes.iter().filter(|n| include(n.time)) {
             match note.state {
                 NoteState::Skipped => continue,
                 NoteState::Pending => {}
@@ -408,6 +418,17 @@ mod tests {
 
         s.hit(2.5, 9, 1.0); // extra hit lowers accuracy
         assert!(s.stats().accuracy() < 100.0);
+    }
+
+    #[test]
+    fn stats_between_only_counts_range() {
+        let mut s = scorer();
+        s.hit(1.5, 9, 1.0);
+        s.advance(3.0, 1.0);
+        let st = s.stats_between(1.4, 1.6);
+        assert_eq!(st.total_notes, 1);
+        assert_eq!(st.perfect, 1);
+        assert_eq!(s.stats_between(1.9, 2.1).miss, 2);
     }
 
     #[test]

@@ -16,6 +16,7 @@ use self::{
 use super::{Scene, SceneType};
 use crate::{
     config::PlayingSceneLayout,
+    practice_loop::{AutoSpeedUp, PracticeLoop},
     scoring::{HitResult, Judgement, Scorer, TimingWindows},
     target::Target,
     NeothesiaEvent,
@@ -52,6 +53,13 @@ pub struct PlayingScene {
     /// When the song reached its end; late hits on the final notes are still
     /// accepted for a short grace period before remaining notes become misses.
     finished_at: Option<Instant>,
+    practice_loop: PracticeLoop,
+}
+
+/// Format song-clock seconds as m:ss.s
+fn fmt_time(secs: f32) -> String {
+    let secs = secs.max(0.0);
+    format!("{}:{:04.1}", (secs / 60.0) as u32, secs % 60.0)
 }
 
 impl PlayingScene {
@@ -111,6 +119,76 @@ impl PlayingScene {
             last_time,
             last_hit: None,
             finished_at: None,
+            practice_loop: PracticeLoop::new(
+                target.config.auto_speed_up.then(AutoSpeedUp::default),
+            ),
+        }
+    }
+
+    /// Jump back to the loop start once a pass is over, judging the pass.
+    fn update_loop(&mut self, target: &mut Target) {
+        let time = self.song_time(target);
+        let speed = target.config.speed_multiplier;
+        let grace = self.scorer.windows().ok * speed;
+
+        if !self.practice_loop.should_wrap(time, grace) {
+            return;
+        }
+        let (start, end) = self.practice_loop.range().unwrap();
+
+        // Make sure every note in the loop has been judged.
+        self.scorer.advance(end + grace + 0.001, speed);
+        let pass = self
+            .practice_loop
+            .complete_pass(&self.scorer.stats_between(start, end), speed);
+
+        if let Some(new_speed) = pass.new_speed {
+            target.config.speed_multiplier = new_speed;
+            self.toast_manager
+                .toast(format!("Clean pass! Speed up to {:.0}%", new_speed * 100.0));
+        }
+
+        let restart = self.practice_loop.restart_time(1.5 * speed).unwrap();
+        self.player
+            .set_song_time(restart - target.config.playback_offset);
+        self.played_notes.retain(|n| n.time < restart);
+        self.marks
+            .resize(target, self.drum_roll.lanes(), &self.played_notes);
+        // update_scoring() sees the backwards jump and re-arms the loop's notes.
+    }
+
+    fn loop_keyboard_input(&mut self, target: &mut Target, key: winit::event::VirtualKeyCode) {
+        use winit::event::VirtualKeyCode;
+        let time = self.song_time(target);
+        match key {
+            VirtualKeyCode::LBracket => {
+                self.practice_loop.set_start(time);
+                self.toast_manager
+                    .toast(format!("Loop start {} (press ] to set the end)", fmt_time(time)));
+            }
+            VirtualKeyCode::RBracket => {
+                if self.practice_loop.set_end(time) {
+                    self.toast_manager.toast(format!("Loop end {}", fmt_time(time)));
+                } else {
+                    self.toast_manager
+                        .toast("Loop end must be after the loop start".to_string());
+                }
+            }
+            VirtualKeyCode::L => {
+                self.practice_loop.clear();
+                self.toast_manager.toast("Loop cleared".to_string());
+            }
+            VirtualKeyCode::A => {
+                let on = !target.config.auto_speed_up;
+                target.config.auto_speed_up = on;
+                self.practice_loop.auto_speed_up = on.then(AutoSpeedUp::default);
+                self.toast_manager.toast(if on {
+                    "Auto speed-up on: +5% after each loop pass at 90%+".to_string()
+                } else {
+                    "Auto speed-up off".to_string()
+                });
+            }
+            _ => {}
         }
     }
 
@@ -186,6 +264,35 @@ impl PlayingScene {
                 .v_align(VerticalAlign::Top),
             ..Default::default()
         });
+
+        if let Some((start, end)) = self.practice_loop.range() {
+            let mut line = format!(
+                "Loop {}–{}   Pass {}",
+                if start == f32::MIN { "start".to_string() } else { fmt_time(start) },
+                fmt_time(end),
+                self.practice_loop.passes() + 1
+            );
+            if let Some(last) = self.practice_loop.last_pass() {
+                line += &format!(
+                    "   Last {:.0}%{}",
+                    last.accuracy,
+                    if last.clean { " ✓" } else { "" }
+                );
+            }
+            if self.practice_loop.auto_speed_up.is_some() {
+                line += &format!("   Auto speed-up ({:.0}%)", target.config.speed_multiplier * 100.0);
+            }
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new(&line)
+                    .with_color([0.95, 0.75, 0.3, 1.0])
+                    .with_scale(18.0)],
+                screen_position: (window_w - 15.0, 64.0),
+                layout: Layout::default_single_line()
+                    .h_align(HorizontalAlign::Right)
+                    .v_align(VerticalAlign::Top),
+                ..Default::default()
+            });
+        }
 
         if target.config.wait_for_notes {
             target.text_renderer.queue_text(Section {
@@ -287,6 +394,26 @@ impl PlayingScene {
             ..Default::default()
         });
 
+        // loop range on the progress bar
+        if let Some((start, end)) = self.practice_loop.range() {
+            let a = self.player.song_time_to_percentage(start - target.config.playback_offset);
+            let b = self.player.song_time_to_percentage(end - target.config.playback_offset);
+            instances.push(QuadInstance {
+                position: [window_w * a, 0.0],
+                size: [(window_w * (b - a)).max(2.0), 8.0],
+                color: Color::from_rgba8(240, 180, 40, 0.9).into_linear_rgba(),
+                ..Default::default()
+            });
+        } else if let Some(start) = self.practice_loop.start() {
+            let a = self.player.song_time_to_percentage(start - target.config.playback_offset);
+            instances.push(QuadInstance {
+                position: [window_w * a, 0.0],
+                size: [3.0, 12.0],
+                color: Color::from_rgba8(240, 180, 40, 0.9).into_linear_rgba(),
+                ..Default::default()
+            });
+        }
+
         if is_vertical {
             // dark panel
             instances.push(QuadInstance {
@@ -367,6 +494,7 @@ impl Scene for PlayingScene {
         self.update_progresbar(target);
 
         self.update_scoring(target);
+        self.update_loop(target);
 
         let playback_offset = self.song_time(target);
         self.notes.update(target, playback_offset);
@@ -428,6 +556,14 @@ impl Scene for PlayingScene {
                         }
                         Some(VirtualKeyCode::R) => {
                             self.restart(target);
+                        }
+                        Some(
+                            key @ (VirtualKeyCode::LBracket
+                            | VirtualKeyCode::RBracket
+                            | VirtualKeyCode::L
+                            | VirtualKeyCode::A),
+                        ) => {
+                            self.loop_keyboard_input(target, key);
                         }
                         Some(VirtualKeyCode::Return) if self.player.percentage() >= 1.0 => {
                             self.restart(target);

@@ -88,6 +88,10 @@ pub struct Config {
     /// note number in a toast when you hit an unmapped pad).
     #[serde(default = "default_input_note_map")]
     pub input_note_map: BTreeMap<u8, u8>,
+
+    /// When looping a section, raise the speed after each clean pass.
+    #[serde(default)]
+    pub auto_speed_up: bool,
 }
 
 impl Default for Config {
@@ -130,6 +134,7 @@ impl Config {
             input: None,
             soundfont_path: None,
             input_note_map: default_input_note_map(),
+            auto_speed_up: false,
         })
     }
 

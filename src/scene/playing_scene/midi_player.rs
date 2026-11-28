@@ -210,6 +210,18 @@ impl MidiPlayer {
         ));
     }
 
+    /// Jump to a time on the song clock (the same clock as `time_without_lead_in`).
+    pub fn set_song_time(&mut self, secs: f32) {
+        let t = (secs + self.playback.leed_in().as_secs_f32()).max(0.0);
+        self.set_time(Duration::from_secs_f32(t));
+    }
+
+    /// Where a song-clock time falls on the progress bar (0..=1).
+    pub fn song_time_to_percentage(&self, secs: f32) -> f32 {
+        let t = secs + self.playback.leed_in().as_secs_f32();
+        (t / self.playback.lenght().as_secs_f32()).clamp(0.0, 1.0)
+    }
+
     pub fn percentage(&self) -> f32 {
         self.playback.percentage()
     }

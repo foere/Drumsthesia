@@ -18,6 +18,8 @@ pub mod config;
 
 pub mod scoring;
 
+pub mod practice_loop;
+
 pub mod target;
 
 use futures::Future;
