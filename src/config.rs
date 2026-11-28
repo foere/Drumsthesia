@@ -1,4 +1,4 @@
-use std::{path::PathBuf, fmt::Display};
+use std::{collections::BTreeMap, fmt::Display, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +81,13 @@ pub struct Config {
     pub input: Option<String>,
 
     pub soundfont_path: Option<PathBuf>,
+
+    /// Remaps notes coming from the user's kit before they are judged.
+    /// Key = note the kit sends, value = General MIDI note it should count as.
+    /// Use this when a pad on your kit isn't recognised (the app shows the
+    /// note number in a toast when you hit an unmapped pad).
+    #[serde(default = "default_input_note_map")]
+    pub input_note_map: BTreeMap<u8, u8>,
 }
 
 impl Default for Config {
@@ -122,6 +129,7 @@ impl Config {
             output: default_output(),
             input: None,
             soundfont_path: None,
+            input_note_map: default_input_note_map(),
         })
     }
 
@@ -131,6 +139,11 @@ impl Config {
         } else {
             self.output = Some(v.to_string());
         }
+    }
+
+    /// The note a user's pad hit should be judged as.
+    pub fn map_input_note(&self, note: u8) -> u8 {
+        self.input_note_map.get(&note).copied().unwrap_or(note)
     }
 
     pub fn set_input<D: std::fmt::Display>(&mut self, v: Option<D>) {
@@ -208,4 +221,14 @@ pub const fn default_color_schema() -> ColorSchema {
 
 fn default_output() -> Option<String> {
     Some("Buildin Synth".into())
+}
+
+/// Extra notes common e-kits send that aren't in the built-in lane mapping.
+pub fn default_input_note_map() -> BTreeMap<u8, u8> {
+    BTreeMap::from([
+        // Cross-stick / side stick counts as a snare hit.
+        (37, 38),
+        // Roland TD-series floor tom rim.
+        (58, 41),
+    ])
 }

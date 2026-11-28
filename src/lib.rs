@@ -16,6 +16,8 @@ pub mod input_manager;
 
 pub mod config;
 
+pub mod scoring;
+
 pub mod target;
 
 use futures::Future;

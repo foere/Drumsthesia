@@ -11,6 +11,9 @@ Drumsthesia is available for MacOS, Linux (untested), and Windows (untested).
 
 ## Features
 
+**Timing Feedback & Scoring:**
+Every hit is judged against the chart as Perfect, Good, OK or Miss, and you can see how many milliseconds early or late you were. Hits that don't match a note count as Extra. A live score, accuracy and combo are shown while you play. At the end of the song you get a summary, including whether you tend to rush or drag. Timing windows stay the same in real time when you slow a song down, so practising slowly still trains accuracy.
+
 **Metronome:**
 A metronome is the perfect tool to help you keep in time. You'll always be on the beat.
 
@@ -58,6 +61,21 @@ Drumsthesia is incredibly easy to use! Here's a quick guide to get you started:
 | Enter/Return      | Confirm actions (keep those beats coming!)                     |
 | Esc	              | Go back (but why would you want to leave the jam?)             |
 | Left/Right arrows	| Rewind or forward the track (holding shift makes it faster)    |
+| R                 | Restart the song and reset the score                           |
+| -/+               | Adjust latency offset (hold shift for bigger steps)            |
+
+### My kit's pads aren't recognised
+
+When you hit a pad the app doesn't know, it shows its MIDI note number at the top of the screen. To fix it, add the note to `input_note_map` in `settings.ron`, mapping it to the General MIDI note it should count as. Where the file lives: next to `drumsthesia.exe` on Windows, `~/.config/neothesia/settings.ron` on Linux, and `Drumsthesia.app/Contents/Resources/settings.ron` on macOS (right-click the app → Show Package Contents). The file is written when you quit the app, so edit it while the app is closed.
+
+```ron
+input_note_map: {
+    37: 38, // cross-stick counts as snare
+    58: 41, // Roland floor tom rim counts as low tom
+},
+```
+
+The lane notes are: kick 35/36, snare 38/40, closed hi-hat 42/22, open hi-hat 46/26, pedal hi-hat 44, high tom 48/50, mid tom 47/45, low tom 41/43, crash 1 49/55, crash 2 57/52, ride 51/59 and ride bell 53.
 
 ## Contributing
 

@@ -1,7 +1,7 @@
 use lib_midi::MidiEvent;
 use midly::MidiMessage;
 use neothesia_pipelines::quad::{QuadInstance, QuadPipeline};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wgpu_jumpstart::Color;
 use winit::{
     dpi::LogicalSize,
@@ -9,12 +9,17 @@ use winit::{
 };
 
 use self::{
-    marks::Marks,
-    midi_mapping::{get_midi_mapping_for_note, MidiMapping},
+    marks::{Marks, PlayedNote},
+    midi_mapping::get_midi_mapping_for_note,
 };
 
 use super::{Scene, SceneType};
-use crate::{target::Target, NeothesiaEvent, config::PlayingSceneLayout};
+use crate::{
+    config::PlayingSceneLayout,
+    scoring::{HitResult, Judgement, Scorer, TimingWindows},
+    target::Target,
+    NeothesiaEvent,
+};
 
 mod drum_roll;
 mod marks;
@@ -36,9 +41,17 @@ pub struct PlayingScene {
     notes: Notes,
     marks: Marks,
     player: MidiPlayer,
-    played_notes: Vec<(f32, MidiMapping)>,
+    played_notes: Vec<PlayedNote>,
     quad_pipeline: QuadPipeline,
     toast_manager: ToastManager,
+    scorer: Scorer,
+    /// Song time seen on the previous frame, used to detect seeks.
+    last_time: f32,
+    /// Most recent judgement, shown briefly near the hit line.
+    last_hit: Option<(HitResult, Instant)>,
+    /// When the song reached its end; late hits on the final notes are still
+    /// accepted for a short grace period before remaining notes become misses.
+    finished_at: Option<Instant>,
 }
 
 impl PlayingScene {
@@ -64,6 +77,22 @@ impl PlayingScene {
 
         let player = MidiPlayer::new(target);
 
+        let scorer = Scorer::new(
+            target
+                .midi_file
+                .as_ref()
+                .unwrap()
+                .merged_track
+                .notes
+                .iter()
+                .filter(|n| n.channel == 9)
+                .filter_map(|n| {
+                    get_midi_mapping_for_note(n.note).map(|m| (n.start.as_secs_f32(), m.id))
+                }),
+            TimingWindows::default(),
+        );
+        let last_time = player.time_without_lead_in() + target.config.playback_offset;
+
         let mut marks = Marks::new(target, drum_roll.lanes());
         marks.update(target, player.time_without_lead_in());
 
@@ -78,6 +107,159 @@ impl PlayingScene {
             played_notes: Default::default(),
             quad_pipeline: QuadPipeline::new(&target.gpu, &target.transform_uniform),
             toast_manager: ToastManager::default(),
+            scorer,
+            last_time,
+            last_hit: None,
+            finished_at: None,
+        }
+    }
+
+    fn song_time(&self, target: &Target) -> f32 {
+        self.player.time_without_lead_in() + target.config.playback_offset
+    }
+
+    fn restart(&mut self, target: &mut Target) {
+        self.player.set_percentage_time(0.0);
+        self.scorer.reset();
+        self.played_notes.clear();
+        self.last_hit = None;
+        self.finished_at = None;
+        self.last_time = self.song_time(target);
+        self.marks
+            .resize(target, self.drum_roll.lanes(), &self.played_notes);
+        self.player.resume();
+    }
+
+    fn update_scoring(&mut self, target: &mut Target) {
+        let time = self.song_time(target);
+        let jumped = time < self.last_time - 0.001 || time - self.last_time > 0.5;
+
+        if self.player.is_rewinding() || jumped {
+            self.scorer.seek(time);
+        } else if !self.player.is_paused() {
+            let misses = self.scorer.advance(time, target.config.speed_multiplier);
+            if misses > 0 {
+                self.last_hit = Some((
+                    HitResult {
+                        judgement: Judgement::Miss,
+                        offset: None,
+                    },
+                    Instant::now(),
+                ));
+            }
+        }
+
+        self.last_time = time;
+
+        if self.player.percentage() >= 1.0 {
+            let finished_at = *self.finished_at.get_or_insert_with(Instant::now);
+            if finished_at.elapsed() > Duration::from_millis(300) {
+                self.scorer.advance(f32::INFINITY, 1.0);
+            }
+        } else {
+            self.finished_at = None;
+        }
+    }
+
+    fn queue_hud(&self, target: &mut Target) {
+        use wgpu_glyph::{HorizontalAlign, Layout, Section, Text, VerticalAlign};
+
+        let stats = self.scorer.stats();
+        let (window_w, window_h) = (
+            target.window_state.logical_size.width,
+            target.window_state.logical_size.height,
+        );
+        let white = [1.0, 1.0, 1.0, 1.0];
+
+        // Running score, top right.
+        let hud = format!(
+            "Score {}   Accuracy {:.1}%   Combo {}",
+            stats.score,
+            stats.accuracy(),
+            stats.combo
+        );
+        target.text_renderer.queue_text(Section {
+            text: vec![Text::new(&hud).with_color(white).with_scale(22.0)],
+            screen_position: (window_w - 15.0, 15.0),
+            layout: Layout::default_single_line()
+                .h_align(HorizontalAlign::Right)
+                .v_align(VerticalAlign::Top),
+            ..Default::default()
+        });
+
+        if target.config.wait_for_notes {
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new("Wait mode: timing is not strict")
+                    .with_color([0.7, 0.7, 0.7, 1.0])
+                    .with_scale(16.0)],
+                screen_position: (window_w - 15.0, 42.0),
+                layout: Layout::default_single_line()
+                    .h_align(HorizontalAlign::Right)
+                    .v_align(VerticalAlign::Top),
+                ..Default::default()
+            });
+        }
+
+        // Judgement flash next to the hit line.
+        if let Some((hit, at)) = &self.last_hit {
+            let age = at.elapsed().as_secs_f32();
+            if age < 0.6 {
+                let label = match (hit.judgement, hit.offset) {
+                    (Judgement::Perfect, _) | (_, None) => hit.judgement.label().to_string(),
+                    (j, Some(o)) => {
+                        let ms = (o * 1000.0).round() as i32;
+                        let side = if ms < 0 { "early" } else { "late" };
+                        format!("{} · {}ms {}", j.label(), ms.abs(), side)
+                    }
+                };
+                let (r, g, b) = hit.judgement.color();
+                let alpha = 1.0 - age / 0.6;
+                let color = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, alpha];
+
+                let pos = if target.config.layout == PlayingSceneLayout::Vertical {
+                    (window_w / 2.0, window_h - window_h / 5.0 - 40.0)
+                } else {
+                    (window_w / 3.0, window_h / 2.0)
+                };
+                target.text_renderer.queue_text(Section {
+                    text: vec![Text::new(&label).with_color(color).with_scale(36.0)],
+                    screen_position: pos,
+                    layout: Layout::default_single_line()
+                        .h_align(HorizontalAlign::Center)
+                        .v_align(VerticalAlign::Center),
+                    ..Default::default()
+                });
+            }
+        }
+
+        // End of song summary.
+        if self.player.percentage() >= 1.0 {
+            let mut lines = vec![
+                "Song complete".to_string(),
+                format!("Accuracy {:.1}%", stats.accuracy()),
+                format!("Score {}", stats.score),
+                String::new(),
+                format!(
+                    "Perfect {}   Good {}   OK {}   Miss {}   Extra {}",
+                    stats.perfect, stats.good, stats.ok, stats.miss, stats.extra
+                ),
+                format!("Best combo {}", stats.max_combo),
+            ];
+            if let Some(t) = stats.tendency() {
+                lines.push(t);
+            }
+            lines.push(String::new());
+            lines.push("Enter / R: play again     Esc: back to menu".to_string());
+            let body = lines.join("\n");
+
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new(&body).with_color(white).with_scale(28.0)],
+                screen_position: (window_w / 2.0, window_h / 2.0),
+                layout: Layout::default_wrap()
+                    .h_align(HorizontalAlign::Center)
+                    .v_align(VerticalAlign::Center),
+                ..Default::default()
+            });
         }
     }
 
@@ -87,7 +269,7 @@ impl PlayingScene {
         let window_h = target.window_state.logical_size.height;
         let fg_bar_w = window_w * self.player.percentage();
 
-        let mut instances = Vec::with_capacity(4);
+        let mut instances = Vec::with_capacity(5);
 
         // bar background
         instances.push(QuadInstance {
@@ -139,6 +321,17 @@ impl PlayingScene {
             });
         }
 
+        if self.player.percentage() >= 1.0 {
+            // backdrop for the end-of-song summary
+            let (w, h) = (f32::min(window_w * 0.8, 760.0), 340.0);
+            instances.push(QuadInstance {
+                position: [(window_w - w) / 2.0, (window_h - h) / 2.0],
+                size: [w, h],
+                color: [0.0, 0.0, 0.0, 0.85],
+                border_radius: [12.0; 4],
+            });
+        }
+
         self.quad_pipeline
             .update_instance_buffer(&target.gpu.queue, instances);
     }
@@ -173,13 +366,16 @@ impl Scene for PlayingScene {
 
         self.update_progresbar(target);
 
-        let playback_offset = self.player.time_without_lead_in() + target.config.playback_offset;
+        self.update_scoring(target);
+
+        let playback_offset = self.song_time(target);
         self.notes.update(target, playback_offset);
         self.marks.update(target, playback_offset);
         self.drum_roll
             .update(&target.gpu.queue, target.text_renderer.glyph_brush());
 
         self.toast_manager.update(target);
+        self.queue_hud(target);
     }
 
     fn render(&mut self, target: &mut Target, view: &wgpu::TextureView) {
@@ -230,6 +426,12 @@ impl Scene for PlayingScene {
                         Some(VirtualKeyCode::Space) => {
                             self.player.pause_resume();
                         }
+                        Some(VirtualKeyCode::R) => {
+                            self.restart(target);
+                        }
+                        Some(VirtualKeyCode::Return) if self.player.percentage() >= 1.0 => {
+                            self.restart(target);
+                        }
                         _ => {}
                     }
                 }
@@ -246,38 +448,61 @@ impl Scene for PlayingScene {
 
     fn midi_event(&mut self, target: &mut Target, event: &MidiEvent) {
         match event.message {
-            MidiMessage::NoteOn { key, .. } => {
+            // Many devices send NoteOn with velocity 0 instead of NoteOff.
+            MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
+                let note = target.config.map_input_note(key.as_int());
                 self.player.wait_for_notes().press_key(
                     midi_player::KeyPressSource::User,
-                    key.as_int(),
+                    note,
                     true,
                 );
 
-                if let Some(mapping) = get_midi_mapping_for_note(key.as_int()) {
-                    if !target.config.mute_drums {
-                        self.player
-                            .output_manager
-                            .borrow_mut()
-                            .midi_event(event.channel, event.message);
-                    }
-
-                    self.played_notes.push((
-                        self.player.time_without_lead_in() + target.config.playback_offset,
-                        mapping,
-                    ));
-
-                    self.marks
-                        .resize(target, self.drum_roll.lanes(), &self.played_notes);
+                if !target.config.mute_drums {
+                    self.player
+                        .output_manager
+                        .borrow_mut()
+                        .midi_event(event.channel, event.message);
                 }
+
+                let Some(mapping) = get_midi_mapping_for_note(note) else {
+                    self.toast_manager.toast(format!(
+                        "Unmapped pad: MIDI note {} (add it to input_note_map in settings.ron)",
+                        key.as_int()
+                    ));
+                    return;
+                };
+
+                // Noodling while paused shouldn't count against you.
+                let in_end_grace = self
+                    .finished_at
+                    .map_or(false, |t| t.elapsed() < Duration::from_millis(300));
+                if self.player.is_paused() && !in_end_grace {
+                    return;
+                }
+
+                let time = self.song_time(target);
+                let result = self
+                    .scorer
+                    .hit(time, mapping.id, target.config.speed_multiplier);
+                self.last_hit = Some((result, Instant::now()));
+
+                self.played_notes.push(PlayedNote {
+                    time,
+                    mapping,
+                    color: result.judgement.color(),
+                });
+
+                self.marks
+                    .resize(target, self.drum_roll.lanes(), &self.played_notes);
             }
-            MidiMessage::NoteOff { key, .. } => {
+            MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
                 self.player
                     .output_manager
                     .borrow_mut()
                     .midi_event(event.channel, event.message);
                 self.player.wait_for_notes().press_key(
                     midi_player::KeyPressSource::User,
-                    key.as_int(),
+                    target.config.map_input_note(key.as_int()),
                     false,
                 );
             }

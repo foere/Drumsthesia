@@ -94,7 +94,7 @@ pub fn handle_cursor_moved(
 }
 
 impl MidiPlayer {
-    fn is_rewinding(&self) -> bool {
+    pub fn is_rewinding(&self) -> bool {
         !matches!(self.rewind_controller, RewindController::None)
     }
 

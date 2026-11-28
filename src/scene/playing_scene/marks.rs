@@ -1,5 +1,4 @@
 use crate::config::PlayingSceneLayout;
-use crate::config::default_color_schema;
 use crate::target::Target;
 use crate::TransformUniform;
 use crate::Uniform;
@@ -8,6 +7,13 @@ use wgpu_jumpstart::Color;
 
 use super::drum_roll::Lane;
 use super::midi_mapping::MidiMapping;
+
+/// A pad hit drawn on the highway, coloured by its timing judgement.
+pub struct PlayedNote {
+    pub time: f32,
+    pub mapping: MidiMapping,
+    pub color: (u8, u8, u8),
+}
 
 pub struct Marks {
     pipeline: WaterfallPipeline,
@@ -27,7 +33,7 @@ impl Marks {
             pipeline,
             is_vertical_layout
         };
-        marks.resize(target, lanes, &Default::default());
+        marks.resize(target, lanes, &[]);
         marks
     }
 
@@ -35,13 +41,13 @@ impl Marks {
         &mut self,
         target: &mut Target,
         lanes: &[Lane],
-        played_notes: &Vec<(f32, MidiMapping)>,
+        played_notes: &[PlayedNote],
     ) {
         let mut instances = Vec::new();
 
-        for (time, mapping) in played_notes {
+        for PlayedNote { time, mapping, color } in played_notes {
             if let Some(lane) = lanes.iter().find(|i| i.mapping.id == mapping.id) {
-                let color: Color = default_color_schema().red.into();
+                let color: Color = (*color).into();
                 let mut x = *time;
                 let mut h = lane.size.h * 0.1;
                 let mut w = h;
