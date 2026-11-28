@@ -66,7 +66,7 @@ Drumsthesia is incredibly easy to use! Here's a quick guide to get you started:
 
 ### My kit's pads aren't recognised
 
-When you hit a pad the app doesn't know, it shows its MIDI note number at the top of the screen. To fix it, add the note to `input_note_map` in `settings.ron`, mapping it to the General MIDI note it should count as. Where the file lives: next to `drumsthesia.exe` on Windows, `~/.config/neothesia/settings.ron` on Linux, and `Drumsthesia.app/Contents/Resources/settings.ron` on macOS (right-click the app → Show Package Contents). The file is written when you quit the app, so edit it while the app is closed.
+When you hit a pad the app doesn't know, it shows its MIDI note number at the top of the screen. To fix it, add the note to `input_note_map` in `settings.ron`, mapping it to the General MIDI note it should count as. Where the file lives: `%APPDATA%\Drumsthesia\settings.ron` on Windows, `~/.config/drumsthesia/settings.ron` on Linux, and `~/Library/Application Support/Drumsthesia/settings.ron` on macOS. Settings from older versions are moved there automatically. The file is written when you quit the app, so edit it while the app is closed.
 
 ```ron
 input_note_map: {

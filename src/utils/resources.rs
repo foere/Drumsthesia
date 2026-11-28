@@ -1,6 +1,6 @@
 use std::{path::PathBuf};
 
-#[cfg(all(target_family = "unix", not(target_os = "macos")))]
+#[cfg(target_family = "unix")]
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .and_then(|h| if h.is_empty() { None } else { Some(h) })
@@ -8,12 +8,51 @@ fn home() -> Option<PathBuf> {
 }
 
 #[cfg(all(target_family = "unix", not(target_os = "macos")))]
-fn xdg_config() -> Option<PathBuf> {
+fn xdg_config_base() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .and_then(|h| if h.is_empty() { None } else { Some(h) })
         .map(PathBuf::from)
-        .map(|p| p.join("neothesia"))
-        .or_else(|| home().map(|h| h.join(".config").join("neothesia")))
+        .or_else(|| home().map(|h| h.join(".config")))
+}
+
+/// Folder used by versions before settings moved to their own app folder
+/// (shared with the Neothesia piano app on Linux).
+#[cfg(all(target_family = "unix", not(target_os = "macos")))]
+fn xdg_config() -> Option<PathBuf> {
+    xdg_config_base().map(|p| p.join("neothesia"))
+}
+
+/// Per-user folder for Drumsthesia's settings and data.
+///
+/// - Linux: `~/.config/drumsthesia` (or `$XDG_CONFIG_HOME/drumsthesia`)
+/// - Windows: `%APPDATA%\Drumsthesia`
+/// - macOS: `~/Library/Application Support/Drumsthesia`
+pub fn app_dir() -> Option<PathBuf> {
+    #[cfg(all(target_family = "unix", not(target_os = "macos")))]
+    return xdg_config_base().map(|p| p.join("drumsthesia"));
+
+    #[cfg(target_os = "windows")]
+    return std::env::var_os("APPDATA")
+        .filter(|p| !p.is_empty())
+        .map(|p| PathBuf::from(p).join("Drumsthesia"))
+        .or_else(|| Some(PathBuf::from(".")));
+
+    #[cfg(target_os = "macos")]
+    return home().map(|h| h.join("Library/Application Support/Drumsthesia"));
+}
+
+/// Where older versions kept settings.ron.
+fn legacy_settings_ron() -> Option<PathBuf> {
+    #[cfg(all(target_family = "unix", not(target_os = "macos")))]
+    return xdg_config().map(|p| p.join("settings.ron"));
+
+    #[cfg(target_os = "windows")]
+    return std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("settings.ron")));
+
+    #[cfg(target_os = "macos")]
+    return bundled_resource_path("settings", "ron").map(PathBuf::from);
 }
 
 const SF2_NAME: &str = "Arachno SoundFont - Version 1.0.sf2";
@@ -32,7 +71,8 @@ pub fn default_sf2() -> Option<PathBuf> {
             return Some(path);
         }
 
-        if let Some(path) = xdg_config().map(|p| p.join("Arachno SoundFont - Version 1.0.sf2")) {
+        for dir in [app_dir(), xdg_config()].into_iter().flatten() {
+            let path = dir.join(SF2_NAME);
             if path.exists() {
                 return Some(path);
             }
@@ -54,14 +94,19 @@ pub fn default_sf2() -> Option<PathBuf> {
 }
 
 pub fn settings_ron() -> Option<PathBuf> {
-    #[cfg(all(target_family = "unix", not(target_os = "macos")))]
-    return xdg_config().map(|p| p.join("settings.ron"));
-
-    #[cfg(target_os = "windows")]
-    return Some(PathBuf::from("./settings.ron"));
-
-    #[cfg(target_os = "macos")]
-    return bundled_resource_path("settings", "ron").map(PathBuf::from);
+    let path = app_dir()?.join("settings.ron");
+    if !path.exists() {
+        // One-off migration from the old location.
+        if let Some(old) = legacy_settings_ron().filter(|p| p.exists()) {
+            if std::fs::create_dir_all(path.parent()?).is_ok() {
+                match std::fs::copy(&old, &path) {
+                    Ok(_) => log::info!("Moved settings from {:?} to {:?}", old, path),
+                    Err(err) => log::warn!("Could not migrate settings from {:?}: {}", old, err),
+                }
+            }
+        }
+    }
+    Some(path)
 }
 
 #[cfg(target_os = "macos")]
