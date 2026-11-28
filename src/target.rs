@@ -71,6 +71,9 @@ impl Target {
             None
         };
 
+        let config = Config::new();
+        config.apply_lane_config();
+
         Self {
             #[cfg(feature = "app")]
             window,
@@ -86,7 +89,7 @@ impl Target {
             output_manager: Default::default(),
             input_manager: InputManager::new(proxy.clone()),
             midi_file,
-            config: Config::new(),
+            config,
             proxy,
         }
     }

@@ -30,12 +30,12 @@ impl DrumRoll {
         let quad_pipeline = QuadPipeline::new(gpu, transform_uniform);
 
         let lanes = if is_vertical_layout {
-            get_all_midi_mappings().iter().map(|m| Lane::new(*m)).collect()
+            get_all_midi_mappings(true).iter().map(|m| Lane::new(*m)).collect()
         } else {
-            get_midi_mappings(track_notes)
-            .iter()
-            .map(|m| Lane::new(*m))
-            .collect()
+            get_midi_mappings(track_notes, false)
+                .iter()
+                .map(|m| Lane::new(*m))
+                .collect()
         };
 
         let mut drum_roll = Self {

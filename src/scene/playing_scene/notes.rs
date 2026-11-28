@@ -6,6 +6,7 @@ use neothesia_pipelines::waterfall::{NoteInstance, WaterfallPipeline};
 use wgpu_jumpstart::Color;
 
 use super::drum_roll::Lane;
+use super::midi_mapping::get_midi_mapping_for_note;
 
 pub struct Notes {
     notes_pipeline: WaterfallPipeline,
@@ -64,7 +65,8 @@ impl Notes {
             .iter()
             .filter(|n| n.channel == 9)
         {
-            match lanes.iter().find(|i| i.mapping.accept_note(note.note)) {
+            let lane_id = get_midi_mapping_for_note(note.note).map(|m| m.id);
+            match lanes.iter().find(|i| Some(i.mapping.id) == lane_id) {
                 None => {
                     println!("missing mapping for note {}", note.note);
                 }

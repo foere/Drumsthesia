@@ -32,7 +32,7 @@ use notes::Notes;
 mod midi_player;
 use midi_player::MidiPlayer;
 
-mod midi_mapping;
+pub mod midi_mapping;
 
 mod toast_manager;
 use toast_manager::ToastManager;
@@ -710,7 +710,7 @@ impl Scene for PlayingScene {
 
                 let Some(mapping) = get_midi_mapping_for_note(note) else {
                     self.toast_manager.toast(format!(
-                        "Unmapped pad: MIDI note {} (add it to input_note_map in settings.ron)",
+                        "Unmapped pad: MIDI note {}. Use Pad Setup in the main menu to assign it.",
                         key.as_int()
                     ));
                     return;

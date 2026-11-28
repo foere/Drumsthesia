@@ -4,6 +4,9 @@ pub mod menu_scene;
 pub mod playing_scene;
 
 #[cfg(feature = "app")]
+pub mod pad_setup_scene;
+
+#[cfg(feature = "app")]
 pub mod scene_manager;
 
 use crate::{target::Target};
@@ -29,4 +32,5 @@ pub trait Scene {
 pub enum SceneType {
     MainMenu,
     Playing,
+    PadSetup,
 }

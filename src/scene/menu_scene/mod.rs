@@ -22,6 +22,7 @@ use crate::{
 #[derive(Debug)]
 pub enum Event {
     Play,
+    PadSetup,
 }
 
 pub struct MenuScene {

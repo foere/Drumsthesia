@@ -118,6 +118,14 @@ pub struct Config {
     /// Best complete run per song, keyed by the song's content hash.
     #[serde(default)]
     pub best_scores: BTreeMap<String, BestScore>,
+
+    /// Custom lane order (lane ids); empty = default for the layout.
+    #[serde(default)]
+    pub lane_order: Vec<u8>,
+
+    /// Lanes merged into another lane: lane id -> lane id.
+    #[serde(default)]
+    pub merged_lanes: BTreeMap<u8, u8>,
 }
 
 impl Default for Config {
@@ -163,7 +171,19 @@ impl Config {
             auto_speed_up: false,
             count_in: true,
             best_scores: BTreeMap::new(),
+            lane_order: Vec::new(),
+            merged_lanes: BTreeMap::new(),
         })
+    }
+
+    /// Push lane order/merges to the note mapping used across the app.
+    pub fn apply_lane_config(&self) {
+        crate::scene::playing_scene::midi_mapping::set_lane_config(
+            crate::scene::playing_scene::midi_mapping::LaneConfig {
+                order: self.lane_order.clone(),
+                merged: self.merged_lanes.clone(),
+            },
+        );
     }
 
     pub fn set_output(&mut self, v: &OutputDescriptor) {

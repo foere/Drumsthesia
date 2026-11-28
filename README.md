@@ -64,16 +64,15 @@ Drumsthesia is incredibly easy to use! Here's a quick guide to get you started:
 | R                 | Restart the song and reset the score                           |
 | -/+               | Adjust latency offset (hold shift for bigger steps)            |
 
-### My kit's pads aren't recognised
+### Setting up your kit (Pad Setup)
 
-When you hit a pad the app doesn't know, it shows its MIDI note number at the top of the screen. To fix it, add the note to `input_note_map` in `settings.ron`, mapping it to the General MIDI note it should count as. Where the file lives: `%APPDATA%\Drumsthesia\settings.ron` on Windows, `~/.config/drumsthesia/settings.ron` on Linux, and `~/Library/Application Support/Drumsthesia/settings.ron` on macOS. Settings from older versions are moved there automatically. The file is written when you quit the app, so edit it while the app is closed.
+Open **Pad Setup** from the main menu (or press `P`). Select a lane, then hit the pad, or each zone of it (head, rim, edge), that should play it. You can also:
 
-```ron
-input_note_map: {
-    37: 38, // cross-stick counts as snare
-    58: 41, // Roland floor tom rim counts as low tom
-},
-```
+- **Reorder lanes** with Shift+Up/Down to match how your kit is laid out.
+- **Merge lanes** with `M`, e.g. if you have one crash but songs use two. Put Crash 2 below Crash 1 and press `M`, and both count as Crash 1.
+- **Test** with `T`: hit pads to see which lane they play.
+
+If you hit an unassigned pad during a song, the app shows its MIDI note number. Under the hood, assignments are stored in `settings.ron` as `input_note_map` (kit note → General MIDI note), `lane_order` and `merged_lanes`, so they can also be edited by hand. The settings file is `%APPDATA%\Drumsthesia\settings.ron` on Windows, `~/.config/drumsthesia/settings.ron` on Linux, and `~/Library/Application Support/Drumsthesia/settings.ron` on macOS. It's written when the app quits.
 
 The lane notes are: kick 35/36, snare 38/40, closed hi-hat 42/22, open hi-hat 46/26, pedal hi-hat 44, high tom 48/50, mid tom 47/45, low tom 41/43, crash 1 49/55, crash 2 57/52, ride 51/59 and ride bell 53.
 

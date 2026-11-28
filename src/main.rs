@@ -1,7 +1,7 @@
 #![cfg(feature = "app")]
 
 use drumsthesia::{
-    scene::{menu_scene, playing_scene, scene_manager, SceneType},
+    scene::{menu_scene, pad_setup_scene, playing_scene, scene_manager, SceneType},
     target::Target,
     utils::window::WindowState,
     Gpu, NeothesiaEvent,
@@ -102,12 +102,16 @@ impl Drumsthesia {
                     let to = playing_scene::PlayingScene::new(&mut self.target);
                     self.game_scene.transition_to(&mut self.target, to);
                 }
+                menu_scene::Event::PadSetup => {
+                    let to = pad_setup_scene::PadSetupScene::new(&mut self.target);
+                    self.game_scene.transition_to(&mut self.target, to);
+                }
             },
             NeothesiaEvent::GoBack => match self.game_scene.scene_type() {
                 SceneType::MainMenu => {
                     *control_flow = ControlFlow::Exit;
                 }
-                SceneType::Playing => {
+                SceneType::Playing | SceneType::PadSetup => {
                     let to = menu_scene::MenuScene::new(&mut self.target);
                     self.game_scene.transition_to(&mut self.target, to);
                 }

@@ -28,6 +28,7 @@ type InputDescriptor = midi_io::MidiInputPort;
 #[derive(Debug, Clone)]
 pub enum Message {
     Tick,
+    PadSetup,
 
     SelectOutput(OutputDescriptor),
     SelectInput(InputDescriptor),
@@ -147,6 +148,15 @@ impl Program for AppUi {
                         .send_event(NeothesiaEvent::MainMenu(super::Event::Play));
                 }
             }
+            Message::PadSetup => {
+                // Pad setup needs the kit connected to hear its pads.
+                if let Some(port) = self.data.selected_input.clone() {
+                    target.input_manager.connect_input(port);
+                }
+                target
+                    .proxy
+                    .send_event(NeothesiaEvent::MainMenu(super::Event::PadSetup));
+            }
             Message::OpenMidiFilePicker => {
                 self.data.is_loading = true;
                 return open_midi_file_picker(Message::MidiFileLoaded);
@@ -257,11 +267,15 @@ impl Program for AppUi {
                     _ => None,
                 },
                 KeyCode::A => match self.current {
-                    Step::Main => Some(Message::WaitForNotesCheckbox(!self.data.guide_notes)),
+                    Step::Main => Some(Message::WaitForNotesCheckbox(!self.data.wait_for_notes)),
                     _ => None,
                 },
                 KeyCode::D => match self.current {
                     Step::Main => Some(Message::GuideNotesCheckbox(!self.data.guide_notes)),
+                    _ => None,
+                },
+                KeyCode::P => match self.current {
+                    Step::Main => Some(Message::PadSetup),
                     _ => None,
                 },
                 KeyCode::Enter => match self.current {
@@ -344,6 +358,10 @@ impl<'a> Step {
                 .height(Length::Units(80)),
             neo_button("Settings")
                 .on_press(Message::GoToPage(Step::Settings))
+                .width(Length::Fill)
+                .height(Length::Units(80)),
+            neo_button("Pad Setup")
+                .on_press(Message::PadSetup)
                 .width(Length::Fill)
                 .height(Length::Units(80)),
             neo_button("Exit")
