@@ -59,6 +59,28 @@ pub struct PlayingScene {
     new_best: bool,
 }
 
+/// On-screen control bar actions (mouse-friendly versions of the shortcuts).
+#[derive(Clone, Copy, PartialEq)]
+enum Control {
+    Back,
+    Restart,
+    PlayPause,
+    Slower,
+    Faster,
+    LoopStart,
+    LoopEnd,
+    LoopClear,
+}
+
+struct ControlButton {
+    label: &'static str,
+    /// x, y, w, h in logical pixels
+    rect: [f32; 4],
+    action: Control,
+}
+
+const CONTROL_H: f32 = 34.0;
+
 /// Format song-clock seconds as m:ss.s
 fn fmt_time(secs: f32) -> String {
     let secs = secs.max(0.0);
@@ -234,6 +256,64 @@ impl PlayingScene {
         }
     }
 
+    fn control_buttons(&self, target: &Target) -> Vec<ControlButton> {
+        let h = target.window_state.logical_size.height;
+        let play_label = if self.player.is_paused() { "Play" } else { "Pause" };
+        let items: [(&'static str, f32, Control); 8] = [
+            ("Back", 64.0, Control::Back),
+            ("Restart", 84.0, Control::Restart),
+            (play_label, 74.0, Control::PlayPause),
+            ("Slower", 74.0, Control::Slower),
+            ("Faster", 74.0, Control::Faster),
+            ("Loop start", 96.0, Control::LoopStart),
+            ("Loop end", 88.0, Control::LoopEnd),
+            ("No loop", 80.0, Control::LoopClear),
+        ];
+        let mut x = 10.0;
+        items
+            .into_iter()
+            .map(|(label, w, action)| {
+                let b = ControlButton {
+                    label,
+                    rect: [x, h - CONTROL_H - 10.0, w, CONTROL_H],
+                    action,
+                };
+                x += w + 6.0;
+                b
+            })
+            .collect()
+    }
+
+    fn run_control(&mut self, target: &mut Target, control: Control) {
+        use winit::event::VirtualKeyCode;
+        match control {
+            Control::Back => target.proxy.send_event(NeothesiaEvent::GoBack),
+            Control::Restart => self.restart(target),
+            Control::PlayPause => self.player.pause_resume(),
+            Control::Slower | Control::Faster => {
+                let step = if control == Control::Faster { 0.05 } else { -0.05 };
+                let speed = ((target.config.speed_multiplier + step) * 100.0).round() / 100.0;
+                target.config.speed_multiplier = speed.max(0.1);
+                self.toast_manager.speed_toast(target.config.speed_multiplier);
+            }
+            Control::LoopStart => self.loop_keyboard_input(target, VirtualKeyCode::LBracket),
+            Control::LoopEnd => self.loop_keyboard_input(target, VirtualKeyCode::RBracket),
+            Control::LoopClear => self.loop_keyboard_input(target, VirtualKeyCode::L),
+        }
+    }
+
+    /// The control under the mouse cursor, if any.
+    fn control_at_cursor(&self, target: &Target) -> Option<Control> {
+        let p = &target.window_state.cursor_logical_position;
+        self.control_buttons(target)
+            .into_iter()
+            .find(|b| {
+                let [x, y, w, h] = b.rect;
+                p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+            })
+            .map(|b| b.action)
+    }
+
     fn song_time(&self, target: &Target) -> f32 {
         self.player.time_without_lead_in() + target.config.playback_offset
     }
@@ -321,7 +401,7 @@ impl PlayingScene {
                 line += &format!(
                     "   Last {:.0}%{}",
                     last.accuracy,
-                    if last.clean { " ✓" } else { "" }
+                    if last.clean { " (clean)" } else { "" }
                 );
             }
             if self.practice_loop.auto_speed_up.is_some() {
@@ -352,7 +432,20 @@ impl PlayingScene {
             });
         }
 
-        // Song info, top centre (upstream #14).
+        // Control bar labels.
+        for b in self.control_buttons(target) {
+            let [x, y, w, h] = b.rect;
+            target.text_renderer.queue_text(Section {
+                text: vec![Text::new(b.label).with_color(white).with_scale(17.0)],
+                screen_position: (x + w / 2.0, y + h / 2.0),
+                layout: Layout::default_single_line()
+                    .h_align(HorizontalAlign::Center)
+                    .v_align(VerticalAlign::Center),
+                ..Default::default()
+            });
+        }
+
+        // Song info, top left (upstream #14).
         {
             let midi = target.midi_file.as_ref().unwrap();
             let now = Duration::from_secs_f32(self.player.time_without_lead_in().max(0.0));
@@ -362,7 +455,7 @@ impl PlayingScene {
             let tempo = if (speed - 1.0).abs() < 0.001 {
                 format!("{:.0} BPM", bpm)
             } else {
-                format!("{:.0} BPM ({:.0}% speed → {:.0})", bpm, speed * 100.0, bpm * speed)
+                format!("{:.0} BPM at {:.0}% speed = {:.0}", bpm, speed * 100.0, bpm * speed)
             };
             let mut info = format!("{}   ·   {}   ·   {}/{}", midi.name, tempo, num, den);
             if let Some(best) = &self.previous_best {
@@ -372,10 +465,10 @@ impl PlayingScene {
                 text: vec![Text::new(&info)
                     .with_color([0.8, 0.8, 0.8, 1.0])
                     .with_scale(18.0)],
-                screen_position: (window_w / 2.0, window_h - 12.0),
+                screen_position: (15.0, 15.0),
                 layout: Layout::default_single_line()
-                    .h_align(HorizontalAlign::Center)
-                    .v_align(VerticalAlign::Bottom),
+                    .h_align(HorizontalAlign::Left)
+                    .v_align(VerticalAlign::Top),
                 ..Default::default()
             });
         }
@@ -556,6 +649,18 @@ impl PlayingScene {
             });
         }
 
+        let hovered = self.control_at_cursor(target);
+        for b in self.control_buttons(target) {
+            let [x, y, w, h] = b.rect;
+            let shade = if Some(b.action) == hovered { 0.28 } else { 0.16 };
+            instances.push(QuadInstance {
+                position: [x, y],
+                size: [w, h],
+                color: [shade, shade, shade, 0.92],
+                border_radius: [6.0; 4],
+            });
+        }
+
         if self.player.percentage() >= 1.0 {
             // backdrop for the end-of-song summary
             let (w, h) = (f32::min(window_w * 0.8, 760.0), 340.0);
@@ -681,7 +786,16 @@ impl Scene for PlayingScene {
                 }
             }
             MouseInput { state, button, .. } => {
-                self.player.mouse_input(target, state, button);
+                use winit::event::{ElementState, MouseButton};
+                let control = self.control_at_cursor(target);
+                match (control, state, button) {
+                    (Some(control), ElementState::Pressed, MouseButton::Left) => {
+                        self.run_control(target, control);
+                    }
+                    // Releases always reach the player so a progress-bar drag ends.
+                    (Some(_), ElementState::Pressed, _) => {}
+                    _ => self.player.mouse_input(target, state, button),
+                }
             }
             CursorMoved { position, .. } => {
                 self.player.handle_cursor_moved(target, position);

@@ -14,20 +14,32 @@ Drumsthesia is available for MacOS, Linux (untested), and Windows (untested).
 **Timing Feedback & Scoring:**
 Every hit is judged against the chart as Perfect, Good, OK or Miss, and you can see how many milliseconds early or late you were. Hits that don't match a note count as Extra. A live score, accuracy and combo are shown while you play. At the end of the song you get a summary, including whether you tend to rush or drag. Timing windows stay the same in real time when you slow a song down, so practising slowly still trains accuracy.
 
-**Metronome:**
-A metronome is the perfect tool to help you keep in time. You'll always be on the beat.
+**Best Scores:**
+Your best complete run of every song and lesson is saved. Faster runs rank above slower ones.
+
+**Lessons & Songs Library:**
+11 built-in starter lessons: rock grooves, 16th-note hats, disco, a tom fill, two snare rudiments, a 12/8 shuffle, a 3/4 waltz and a cross-stick groove. They sit alongside your recently opened MIDI files, each showing your best score.
+
+**Loop a Section & Auto Speed-Up:**
+Mark a loop start and end to drill a fill or a tricky bar. Each pass is scored on its own. With auto speed-up on, the speed goes up 5% every time you nail a pass (90%+), until you're at full speed.
+
+**Pad Setup & Latency Calibration:**
+Teach the app your kit by hitting each pad. You can reorder lanes to match your setup and merge lanes, e.g. if you have one crash. Calibration measures your system's audio and MIDI delay so judgements are fair.
+
+**Count-In, Metronome & Grid:**
+A one-bar count-in before each song, and a metronome that follows the song's time signature (including 6/8 and 12/8). Beat and bar lines on the note highway, plus the tempo and time signature on screen.
 
 **Wait For Notes:**
 Drumsthesia automatically pauses the song until you've hit the expected notes. This allows you to learn at your own pace and master each section before moving on.
 
 **Synthesizer:**
-Drumsthesia includes a powerful [built-in SoundFont2 synthesizer](https://github.com/PolyMeilex/OxiSynth), providing high-quality sound for your drum practice. You can also output MIDI events to your DAW(Reaper, GarageBand, Ableton...) or other MIDI devices for an even more realistic experience.
+Drumsthesia includes a powerful [built-in SoundFont2 synthesizer](https://github.com/PolyMeilex/OxiSynth), providing high-quality sound for your drum practice. You can also output MIDI events to your DAW (Reaper, GarageBand, Ableton...) or other MIDI devices for an even more realistic experience.
 
 **Volume Control:**
 Control the volume of the drums and music separately, so you can focus on what you need to hear. You can even mute your drum notes or the guide notes to customize your practice experience.
 
 **Controllable Playback Speed:**
-Change the playback speed of the song to suit your learning pace. With adjustable speed using up/down arrows, you can slow down the song to learn at your own pace, or speed it up to challenge yourself.
+Slow a song down to learn it, or speed it up to challenge yourself, with the on-screen buttons or the Up/Down arrows.
 
 ### Screenshots
 
@@ -43,26 +55,32 @@ Change the playback speed of the song to suit your learning pace. With adjustabl
 
 Drumsthesia is incredibly easy to use! Here's a quick guide to get you started:
 
- - Download a GuitarPro (.gp5) file from the internet, such as from [songsterr.com](https://songsterr.io).
+ - New to the app? Start with the built-in lessons under **Lessons & Songs**, and run **Pad Setup** once to set up your kit and calibrate latency.
+ - For your own songs, download a GuitarPro (.gp5) file from the internet, such as from [songsterr.com](https://songsterr.io).
  - Export the file as a MIDI (.mid) file using GuitarPro or MuseScore. This will allow you to open the file in Drumsthesia.
  - Start Drumsthesia and open the MIDI file you just exported. The app will automatically isolate the notes of the drum track for you to play along with.
  - Use the built-in metronome to help you keep in time, and adjust the volume of the drums and music separately to create the perfect practice environment.
  - If you need to customize your practice experience, you can mute your user drum notes or the guide notes, and even adjust the playback speed to your learning pace.
  - Enjoy!
 
-### Keybindings
+### Controls
 
-| Key               |	Function                                                       |
+Everything on the playing screen is available from the buttons along the bottom. These keyboard shortcuts do the same:
+
+| Key               | Function                                                       |
 |-------------------|----------------------------------------------------------------|
-| Up/Down Arrows    |	Control playback speed                                         |
-| Space             |	Play/pause                                                     |
-| F	                | Enter fullscreen mode (rock on!)                               |
-| S	                | Enter settings screen (customize your Drumsthesia experience!) |
-| Enter/Return      | Confirm actions (keep those beats coming!)                     |
-| Esc	              | Go back (but why would you want to leave the jam?)             |
-| Left/Right arrows	| Rewind or forward the track (holding shift makes it faster)    |
+| Space             | Play/pause                                                     |
 | R                 | Restart the song and reset the score                           |
-| -/+               | Adjust latency offset (hold shift for bigger steps)            |
+| Up/Down arrows    | Playback speed (hold Shift for bigger steps)                   |
+| Left/Right arrows | Rewind or fast-forward (hold Shift to go faster)               |
+| [ and ]           | Set the loop start / end at the current position               |
+| L                 | Clear the loop                                                 |
+| A                 | Toggle auto speed-up while looping                             |
+| - / +             | Adjust latency offset (hold Shift for bigger steps)            |
+| F                 | Fullscreen                                                     |
+| Esc               | Go back                                                        |
+
+In the main menu: `L` opens Lessons & Songs, `P` opens Pad Setup, `S` opens Settings and Enter plays the selected song.
 
 ### Setting up your kit (Pad Setup)
 

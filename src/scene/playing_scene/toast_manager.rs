@@ -24,7 +24,7 @@ impl ToastManager {
 
             target.text_renderer.queue_text(wgpu_glyph::Section {
                 text,
-                screen_position: (0.0, 20.0),
+                screen_position: (15.0, 44.0),
                 layout: wgpu_glyph::Layout::Wrap {
                     line_breaker: Default::default(),
                     h_align: wgpu_glyph::HorizontalAlign::Left,
