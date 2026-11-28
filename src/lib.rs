@@ -20,6 +20,8 @@ pub mod scoring;
 
 pub mod practice_loop;
 
+pub mod calibration;
+
 pub mod target;
 
 use futures::Future;

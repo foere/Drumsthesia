@@ -29,7 +29,14 @@ enum Mode {
     Test,
 }
 
+struct Calibration {
+    start: Instant,
+    clicks_sent: usize,
+    hits: Vec<f32>,
+}
+
 pub struct PadSetupScene {
+    calibration: Option<Calibration>,
     quad_pipeline: QuadPipeline,
     selected: usize,
     mode: Mode,
@@ -55,6 +62,7 @@ impl PadSetupScene {
     pub fn new(target: &mut Target) -> Self {
         Self {
             quad_pipeline: QuadPipeline::new(&target.gpu, &target.transform_uniform),
+            calibration: None,
             selected: 0,
             mode: Mode::Learn,
             last_hit: None,
@@ -86,6 +94,80 @@ impl PadSetupScene {
             }
         }
         order
+    }
+
+    fn start_calibration(&mut self, target: &mut Target) {
+        use lib_midi::metronome::*;
+        let mut out = target.output_manager.borrow_mut();
+        out.midi_event(
+            METRONOME_CHANNEL,
+            MidiMessage::ProgramChange {
+                program: midly::num::u7::new(METRONOME_PROGRAM),
+            },
+        );
+        out.midi_event(
+            METRONOME_CHANNEL,
+            MidiMessage::Controller {
+                controller: midly::num::u7::new(7),
+                value: midly::num::u7::new(127),
+            },
+        );
+        drop(out);
+        self.calibration = Some(Calibration {
+            start: Instant::now(),
+            clicks_sent: 0,
+            hits: Vec::new(),
+        });
+        self.message = None;
+    }
+
+    /// Play due clicks; finish and apply the result when done.
+    fn update_calibration(&mut self, target: &mut Target) {
+        use crate::calibration::{self, CLICKS};
+        use lib_midi::metronome::*;
+        let Some(cal) = &mut self.calibration else { return };
+        let t = cal.start.elapsed().as_secs_f32();
+
+        while cal.clicks_sent < CLICKS && calibration::click_time(cal.clicks_sent) <= t {
+            let accent = cal.clicks_sent % 4 == 0;
+            let key = midly::num::u7::new(if accent { ACCENT_KEY } else { REGULAR_KEY });
+            let mut out = target.output_manager.borrow_mut();
+            out.midi_event(
+                METRONOME_CHANNEL,
+                MidiMessage::NoteOn {
+                    key,
+                    vel: midly::num::u7::new(if accent { 127 } else { 100 }),
+                },
+            );
+            out.midi_event(
+                METRONOME_CHANNEL,
+                MidiMessage::NoteOff {
+                    key,
+                    vel: midly::num::u7::new(0),
+                },
+            );
+            cal.clicks_sent += 1;
+        }
+
+        if t > calibration::click_time(CLICKS - 1) + 0.6 {
+            let hits = std::mem::take(&mut cal.hits);
+            self.calibration = None;
+            match calibration::measure(&hits) {
+                Some(late) => {
+                    let offset = calibration::offset_for(late);
+                    target.config.playback_offset = offset;
+                    self.say(format!(
+                        "Your hits arrive {:.0}ms {}. Offset set to {:+.3}s (fine-tune in a song with -/+).",
+                        late.abs() * 1000.0,
+                        if late >= 0.0 { "late" } else { "early" },
+                        offset
+                    ));
+                }
+                None => self.say(
+                    "Not enough hits to calibrate. Press C and hit any pad along with every click.",
+                ),
+            }
+        }
     }
 
     fn say(&mut self, text: impl Into<String>) {
@@ -222,6 +304,7 @@ impl Scene for PadSetupScene {
     }
 
     fn update(&mut self, target: &mut Target, _delta: Duration) {
+        self.update_calibration(target);
         let w = target.window_state.logical_size.width;
         let order = Self::full_order(target);
         let left = (w / 2.0 - 340.0).max(16.0);
@@ -251,6 +334,24 @@ impl Scene for PadSetupScene {
                 }
             }
         }
+        // Visual pulse on each calibration click, in case audio is off.
+        if let Some(cal) = &self.calibration {
+            let t = cal.start.elapsed().as_secs_f32();
+            if let Some(k) = cal.clicks_sent.checked_sub(1) {
+                let since = t - crate::calibration::click_time(k);
+                if since < 0.15 {
+                    let a = 1.0 - since / 0.15;
+                    let size = 26.0;
+                    quads.push(QuadInstance {
+                        position: [w / 2.0 - size / 2.0, 110.0],
+                        size: [size, size],
+                        color: [0.95 * a, 0.75 * a, 0.3 * a, a],
+                        border_radius: [size / 2.0; 4],
+                    });
+                }
+            }
+        }
+
         self.quad_pipeline
             .update_instance_buffer(&target.gpu.queue, quads);
 
@@ -264,9 +365,18 @@ impl Scene for PadSetupScene {
             layout: Layout::default_single_line().h_align(HorizontalAlign::Center),
             ..Default::default()
         });
-        let subtitle = match self.mode {
-            Mode::Learn => "LEARN: hit each pad on your kit while its lane is highlighted",
-            Mode::Test => "TEST: hit pads to check which lane they play",
+        let calibrating = self.calibration.as_ref().map(|c| {
+            let measured = c.clicks_sent.saturating_sub(crate::calibration::WARM_UP);
+            format!(
+                "CALIBRATING: hit any pad exactly on each click ({}/{})",
+                measured,
+                crate::calibration::CLICKS - crate::calibration::WARM_UP
+            )
+        });
+        let subtitle = match (&calibrating, self.mode) {
+            (Some(c), _) => c.as_str(),
+            (None, Mode::Learn) => "LEARN: hit each pad on your kit while its lane is highlighted",
+            (None, Mode::Test) => "TEST: hit pads to check which lane they play",
         };
         tr.queue_text(Section {
             text: vec![Text::new(subtitle)
@@ -326,7 +436,7 @@ impl Scene for PadSetupScene {
 
         let help = "Up/Down: select lane    Enter: next lane    Shift+Up/Down: move lane\n\
                     M: merge into lane above / unmerge    Backspace: forget learned pads\n\
-                    T: learn / test mode    R: reset everything    Esc: done";
+                    T: learn / test mode    C: calibrate latency    R: reset everything    Esc: done";
         tr.queue_text(Section {
             text: vec![Text::new(help).with_color(grey).with_scale(17.0)],
             screen_position: (w / 2.0, y),
@@ -382,6 +492,7 @@ impl Scene for PadSetupScene {
                 self.message = None;
             }
             Some(VirtualKeyCode::R) => self.reset_all(target),
+            Some(VirtualKeyCode::C) => self.start_calibration(target),
             Some(VirtualKeyCode::Escape) => target.proxy.send_event(NeothesiaEvent::GoBack),
             _ => {}
         }
@@ -395,6 +506,10 @@ impl Scene for PadSetupScene {
             return;
         }
         let note = key.as_int();
+        if let Some(cal) = &mut self.calibration {
+            cal.hits.push(cal.start.elapsed().as_secs_f32());
+            return;
+        }
         if self.mode == Mode::Learn {
             self.learn(target, note);
         } else {

@@ -71,6 +71,7 @@ Open **Pad Setup** from the main menu (or press `P`). Select a lane, then hit th
 - **Reorder lanes** with Shift+Up/Down to match how your kit is laid out.
 - **Merge lanes** with `M`, e.g. if you have one crash but songs use two. Put Crash 2 below Crash 1 and press `M`, and both count as Crash 1.
 - **Test** with `T`: hit pads to see which lane they play.
+- **Calibrate latency** with `C`: hit any pad along with 16 clicks. The app measures how late your hits arrive (audio + MIDI delay) and sets the timing offset for you. You can fine-tune it during a song with `-`/`+`.
 
 If you hit an unassigned pad during a song, the app shows its MIDI note number. Under the hood, assignments are stored in `settings.ron` as `input_note_map` (kit note → General MIDI note), `lane_order` and `merged_lanes`, so they can also be edited by hand. The settings file is `%APPDATA%\Drumsthesia\settings.ron` on Windows, `~/.config/drumsthesia/settings.ron` on Linux, and `~/Library/Application Support/Drumsthesia/settings.ron` on macOS. It's written when the app quits.
 

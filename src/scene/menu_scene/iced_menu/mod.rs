@@ -115,6 +115,24 @@ impl AppUi {
     }
 }
 
+impl AppUi {
+    fn connect_devices(&mut self, target: &mut Target) {
+        if let Some(out) = self.data.selected_output.clone() {
+            let out = match out {
+                #[cfg(feature = "synth")]
+                OutputDescriptor::Synth(_) => OutputDescriptor::Synth(self.data.font_path.clone()),
+                o => o,
+            };
+
+            target.output_manager.borrow_mut().connect(out);
+        }
+
+        if let Some(port) = self.data.selected_input.clone() {
+            target.input_manager.connect_input(port);
+        }
+    }
+}
+
 impl Program for AppUi {
     type Message = Message;
 
@@ -126,22 +144,7 @@ impl Program for AppUi {
             Message::Play => {
                 if self.data.midi_file.is_some() {
                     target.midi_file = self.data.midi_file.take();
-
-                    if let Some(out) = self.data.selected_output.clone() {
-                        let out = match out {
-                            #[cfg(feature = "synth")]
-                            OutputDescriptor::Synth(_) => {
-                                OutputDescriptor::Synth(self.data.font_path.clone())
-                            }
-                            o => o,
-                        };
-
-                        target.output_manager.borrow_mut().connect(out);
-                    }
-
-                    if let Some(port) = self.data.selected_input.clone() {
-                        target.input_manager.connect_input(port);
-                    }
+                    self.connect_devices(target);
 
                     target
                         .proxy
@@ -149,10 +152,8 @@ impl Program for AppUi {
                 }
             }
             Message::PadSetup => {
-                // Pad setup needs the kit connected to hear its pads.
-                if let Some(port) = self.data.selected_input.clone() {
-                    target.input_manager.connect_input(port);
-                }
+                // Pad setup needs the kit connected, and audio for calibration clicks.
+                self.connect_devices(target);
                 target
                     .proxy
                     .send_event(NeothesiaEvent::MainMenu(super::Event::PadSetup));
