@@ -1,6 +1,9 @@
 use crate::{metronome::add_metronome, utils, BeatGrid, MidiTrack};
 use midly::{Format, Smf, Timing};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// FNV-1a: a small, stable hash used to identify a song across runs.
 fn fnv1a(data: &[u8]) -> u64 {
@@ -19,6 +22,8 @@ pub struct Midi {
     pub name: String,
     /// Stable identifier of the file contents (hex), e.g. for best scores.
     pub id: String,
+    /// Where the file was loaded from (None for built-in lessons).
+    pub path: Option<PathBuf>,
 }
 
 impl Midi {
@@ -32,8 +37,16 @@ impl Midi {
             Ok(buff) => buff,
             Err(_) => return Err(String::from("Could Not Open File")),
         };
+        let mut midi = Self::from_bytes(name, &data)?;
+        midi.path = Some(path.to_path_buf());
+        Ok(midi)
+    }
 
-        let smf = match Smf::parse(&data) {
+    /// Parse a MIDI file held in memory, e.g. a built-in lesson.
+    pub fn from_bytes(name: impl Into<String>, data: &[u8]) -> Result<Self, String> {
+        let name = name.into();
+
+        let smf = match Smf::parse(data) {
             Ok(smf) => smf,
             Err(_) => return Err(String::from("Midi Parsing Error (midly lib)")),
         };
@@ -86,7 +99,8 @@ impl Midi {
             merged_track,
             grid,
             name,
-            id: format!("{:016x}", fnv1a(&data)),
+            id: format!("{:016x}", fnv1a(data)),
+            path: None,
         })
     }
 }

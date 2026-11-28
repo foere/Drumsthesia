@@ -356,7 +356,7 @@ impl PlayingScene {
         {
             let midi = target.midi_file.as_ref().unwrap();
             let now = Duration::from_secs_f32(self.player.time_without_lead_in().max(0.0));
-            let bpm = midi.grid.tempo_at(now);
+            let bpm = midi.grid.beat_bpm_at(now);
             let (num, den) = midi.grid.time_signature_at(now);
             let speed = target.config.speed_multiplier;
             let tempo = if (speed - 1.0).abs() < 0.001 {

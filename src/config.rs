@@ -39,6 +39,14 @@ pub struct ColorSchema {
     pub beige: (u8, u8, u8),
 }
 
+/// A song opened from disk, for the Library's recent list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecentFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub id: String,
+}
+
 /// Best complete run of a song.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BestScore {
@@ -126,6 +134,10 @@ pub struct Config {
     /// Lanes merged into another lane: lane id -> lane id.
     #[serde(default)]
     pub merged_lanes: BTreeMap<u8, u8>,
+
+    /// Recently opened songs, newest first.
+    #[serde(default)]
+    pub recent_files: Vec<RecentFile>,
 }
 
 impl Default for Config {
@@ -173,6 +185,7 @@ impl Config {
             best_scores: BTreeMap::new(),
             lane_order: Vec::new(),
             merged_lanes: BTreeMap::new(),
+            recent_files: Vec::new(),
         })
     }
 
@@ -184,6 +197,21 @@ impl Config {
                 merged: self.merged_lanes.clone(),
             },
         );
+    }
+
+    /// Remember a song opened from disk (keeps the 8 most recent).
+    pub fn add_recent(&mut self, midi: &lib_midi::Midi) {
+        let Some(path) = midi.path.clone() else { return };
+        self.recent_files.retain(|r| r.path != path);
+        self.recent_files.insert(
+            0,
+            RecentFile {
+                path,
+                name: midi.name.clone(),
+                id: midi.id.clone(),
+            },
+        );
+        self.recent_files.truncate(8);
     }
 
     pub fn set_output(&mut self, v: &OutputDescriptor) {

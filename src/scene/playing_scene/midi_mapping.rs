@@ -8,16 +8,18 @@ pub struct MidiMapping {
     pub name: &'static str,
     pub note: u8,
     pub alt_note: u8,
+    /// Further GM notes that belong on this lane (e.g. cross-stick on snare).
+    pub extra_notes: &'static [u8],
     pub color: (u8, u8, u8),
 }
 
 impl MidiMapping {
     pub fn accept_notes(&self, notes: Vec<u8>) -> bool {
-        notes.contains(&self.note) || notes.contains(&self.alt_note)
+        notes.iter().any(|n| self.accept_note(*n))
     }
 
     pub fn accept_note(&self, note: u8) -> bool {
-        self.note == note || self.alt_note == note
+        self.note == note || self.alt_note == note || self.extra_notes.contains(&note)
     }
 }
 
@@ -39,6 +41,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Crash Cymbal 1",
         note: 49,
         alt_note: 55,
+        extra_notes: &[],
         color: COLOR_SCHEMA.orange1,
     },
     MidiMapping {
@@ -46,6 +49,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Ride Cymbal",
         note: 51,
         alt_note: 59,
+        extra_notes: &[],
         color: COLOR_SCHEMA.orange2,
     },
     MidiMapping {
@@ -53,6 +57,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Crash Cymbal 2",
         note: 57,
         alt_note: 52,
+        extra_notes: &[],
         color: COLOR_SCHEMA.orange3,
     },
     MidiMapping {
@@ -60,6 +65,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Ride Bell",
         note: 53,
         alt_note: 53,
+        extra_notes: &[],
         color: COLOR_SCHEMA.orange4,
     },
     MidiMapping {
@@ -67,6 +73,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "High Tom",
         note: 48,
         alt_note: 50,
+        extra_notes: &[],
         color: COLOR_SCHEMA.purple1,
     },
     MidiMapping {
@@ -74,6 +81,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Mid Tom",
         note: 47,
         alt_note: 45,
+        extra_notes: &[],
         color: COLOR_SCHEMA.purple2,
     },
     MidiMapping {
@@ -81,6 +89,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Low Tom",
         note: 41,
         alt_note: 43,
+        extra_notes: &[],
         color: COLOR_SCHEMA.purple3,
     },
     MidiMapping {
@@ -88,6 +97,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Open Hi-Hat",
         note: 46,
         alt_note: 26,
+        extra_notes: &[],
         color: COLOR_SCHEMA.green,
     },
     MidiMapping {
@@ -95,6 +105,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Closed Hi-Hat",
         note: 42,
         alt_note: 22,
+        extra_notes: &[],
         color: COLOR_SCHEMA.beige,
     },
     MidiMapping {
@@ -102,6 +113,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Snare Drum",
         note: 38,
         alt_note: 40,
+        extra_notes: &[37, 39],
         color: COLOR_SCHEMA.blue,
     },
     MidiMapping {
@@ -109,6 +121,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Pedal Hi-Hat",
         note: 44,
         alt_note: 44,
+        extra_notes: &[],
         color: COLOR_SCHEMA.cyan,
     },
     MidiMapping {
@@ -116,6 +129,7 @@ const MAPPINGS: [MidiMapping; 12] = [
         name: "Bass Drum",
         note: 35,
         alt_note: 36,
+        extra_notes: &[],
         color: COLOR_SCHEMA.yellow,
     },
 ];

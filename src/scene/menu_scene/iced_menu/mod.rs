@@ -15,7 +15,7 @@ use iced_native::{
 use crate::{
     config::PlayingSceneLayout,
     output_manager::OutputDescriptor,
-    scene::menu_scene::neo_btn::neo_button,
+    scene::menu_scene::neo_btn::{neo_button, NeoBtn},
     target::Target,
     ui::iced_state::{Element, Program},
     NeothesiaEvent,
@@ -29,6 +29,8 @@ type InputDescriptor = midi_io::MidiInputPort;
 pub enum Message {
     Tick,
     PadSetup,
+    LoadLesson(usize),
+    LoadRecent(usize),
 
     SelectOutput(OutputDescriptor),
     SelectInput(InputDescriptor),
@@ -77,6 +79,35 @@ struct Data {
     selected_layout: PlayingSceneLayout,
 
     logo_handle: ImageHandle,
+
+    /// (title, best accuracy) per built-in lesson.
+    lessons: Vec<(String, Option<f32>)>,
+    /// (name, best accuracy, path) per recently opened file.
+    recent: Vec<(String, Option<f32>, PathBuf)>,
+}
+
+fn best_label(best: Option<f32>) -> String {
+    best.map(|a| format!("Best {:.0}%", a)).unwrap_or_default()
+}
+
+fn library_lists(
+    config: &crate::config::Config,
+) -> (Vec<(String, Option<f32>)>, Vec<(String, Option<f32>, PathBuf)>) {
+    let best = |id: &str| config.best_scores.get(id).map(|b| b.accuracy);
+    let lessons = crate::lessons::LESSONS
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let id = l.load().map(|m| m.id).unwrap_or_default();
+            (format!("{}. {}", i + 1, l.title), best(&id))
+        })
+        .collect();
+    let recent = config
+        .recent_files
+        .iter()
+        .map(|r| (r.name.clone(), best(&r.id), r.path.clone()))
+        .collect();
+    (lessons, recent)
 }
 
 pub struct AppUi {
@@ -86,6 +117,7 @@ pub struct AppUi {
 
 impl AppUi {
     pub fn new(target: &mut Target) -> Self {
+        let (lessons, recent) = library_lists(&target.config);
         Self {
             current: Step::Main,
             data: Data {
@@ -110,6 +142,8 @@ impl AppUi {
                 is_loading: false,
 
                 logo_handle: ImageHandle::from_memory(include_bytes!("../img/banner.png").to_vec()),
+                lessons,
+                recent,
             },
         }
     }
@@ -164,9 +198,34 @@ impl Program for AppUi {
             }
             Message::MidiFileLoaded(midi) => {
                 if let Some(midi) = midi {
+                    target.config.add_recent(&midi);
+                    self.data.recent = library_lists(&target.config).1;
                     self.data.midi_file = Some(Rc::new(midi));
                 }
                 self.data.is_loading = false;
+            }
+            Message::LoadLesson(i) => {
+                if let Some(Ok(midi)) = crate::lessons::LESSONS.get(i).map(|l| l.load()) {
+                    self.data.midi_file = Some(Rc::new(midi));
+                    self.current = Step::Main;
+                }
+            }
+            Message::LoadRecent(i) => {
+                if let Some((_, _, path)) = self.data.recent.get(i).cloned() {
+                    match lib_midi::Midi::new(&path) {
+                        Ok(midi) => {
+                            target.config.add_recent(&midi);
+                            self.data.midi_file = Some(Rc::new(midi));
+                            self.current = Step::Main;
+                        }
+                        Err(err) => {
+                            log::error!("Could not open {:?}: {}", path, err);
+                            // Moved or deleted: drop it from the list.
+                            target.config.recent_files.retain(|r| r.path != path);
+                        }
+                    }
+                    self.data.recent = library_lists(&target.config).1;
+                }
             }
             Message::OpenSoundFontPicker => {
                 self.data.is_loading = true;
@@ -275,6 +334,10 @@ impl Program for AppUi {
                     Step::Main => Some(Message::GuideNotesCheckbox(!self.data.guide_notes)),
                     _ => None,
                 },
+                KeyCode::L => match self.current {
+                    Step::Main => Some(Message::GoToPage(Step::Library)),
+                    _ => None,
+                },
                 KeyCode::P => match self.current {
                     Step::Main => Some(Message::PadSetup),
                     _ => None,
@@ -287,7 +350,7 @@ impl Program for AppUi {
                 KeyCode::Escape => Some(match self.current {
                     Step::Exit => Message::GoToPage(Step::Main),
                     Step::Main => Message::GoToPage(Step::Exit),
-                    Step::Settings => Message::GoToPage(Step::Main),
+                    Step::Settings | Step::Library => Message::GoToPage(Step::Main),
                 }),
                 _ => None,
             }
@@ -306,6 +369,7 @@ pub enum Step {
     Exit,
     Main,
     Settings,
+    Library,
 }
 
 impl<'a> Step {
@@ -318,6 +382,7 @@ impl<'a> Step {
             Self::Exit => Self::exit(),
             Self::Main => Self::main(data),
             Self::Settings => Self::settings(data),
+            Self::Library => Self::library(data),
         }
     }
 
@@ -353,22 +418,26 @@ impl<'a> Step {
 
     fn main(data: &'a Data) -> Element<'a, Message> {
         let buttons = col![
-            neo_button("Select File")
+            neo_button("Lessons & Songs")
+                .on_press(Message::GoToPage(Step::Library))
+                .width(Length::Fill)
+                .height(Length::Units(64)),
+            neo_button("Open File")
                 .on_press(Message::OpenMidiFilePicker)
                 .width(Length::Fill)
-                .height(Length::Units(80)),
-            neo_button("Settings")
-                .on_press(Message::GoToPage(Step::Settings))
-                .width(Length::Fill)
-                .height(Length::Units(80)),
+                .height(Length::Units(64)),
             neo_button("Pad Setup")
                 .on_press(Message::PadSetup)
                 .width(Length::Fill)
-                .height(Length::Units(80)),
+                .height(Length::Units(64)),
+            neo_button("Settings")
+                .on_press(Message::GoToPage(Step::Settings))
+                .width(Length::Fill)
+                .height(Length::Units(64)),
             neo_button("Exit")
                 .on_press(Message::GoToPage(Step::Exit))
                 .width(Length::Fill)
-                .height(Length::Units(80))
+                .height(Length::Units(64))
         ]
         .width(Length::Units(450))
         .spacing(10);
@@ -399,7 +468,11 @@ impl<'a> Step {
                 .min_width(80)
                 .on_press(Message::Play);
 
-            let row = row![guide_notes, mute_drums, wait_for_notes, play]
+            let song = text(data.midi_file.as_ref().map_or(String::new(), |m| m.name.clone()))
+                .size(24)
+                .vertical_alignment(Vertical::Center);
+
+            let row = row![song, guide_notes, mute_drums, wait_for_notes, play]
                 .spacing(20)
                 .align_items(Alignment::Center);
 
@@ -417,6 +490,48 @@ impl<'a> Step {
         }
 
         center_x(content).into()
+    }
+
+    fn library(data: &'a Data) -> Element<'a, Message> {
+        let item = |label: &str, best: Option<f32>, msg: Message| {
+            let content = row![
+                text(label).size(22).width(Length::Fill),
+                text(best_label(best)).size(18),
+            ]
+            .align_items(Alignment::Center)
+            .padding(Padding::from([0, 12]));
+            NeoBtn::new(content)
+                .on_press(msg)
+                .width(Length::Fill)
+                .height(Length::Units(44))
+        };
+
+        let mut list = col![text("Lessons").size(30)].spacing(8);
+        for (i, (title, best)) in data.lessons.iter().enumerate() {
+            list = list.push(item(title, *best, Message::LoadLesson(i)));
+        }
+
+        list = list.push(vertical_space(Length::Units(16)));
+        list = list.push(text("Recent songs").size(30));
+        if data.recent.is_empty() {
+            list = list.push(text("Songs you open with Open File appear here.").size(18));
+        }
+        for (i, (name, best, _)) in data.recent.iter().enumerate() {
+            list = list.push(item(name, *best, Message::LoadRecent(i)));
+        }
+
+        let back = row![neo_button("Back")
+            .on_press(Message::GoToPage(Step::Main))
+            .width(Length::Fill),]
+        .width(Length::Shrink)
+        .height(Length::Units(50));
+
+        let column = col![list.width(Length::Fill), back]
+            .spacing(30)
+            .padding(Padding::from([30, 0]))
+            .align_items(Alignment::Center);
+
+        center_x(top_padded(column)).into()
     }
 
     fn settings(data: &'a Data) -> Element<'a, Message> {

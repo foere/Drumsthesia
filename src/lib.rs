@@ -22,6 +22,8 @@ pub mod practice_loop;
 
 pub mod calibration;
 
+pub mod lessons;
+
 pub mod target;
 
 use futures::Future;
