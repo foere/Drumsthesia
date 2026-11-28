@@ -542,8 +542,11 @@ fn top_padded<'a, MSG: 'a>(
     content: impl Into<Element<'a, MSG>>,
 ) -> widget::Column<'a, MSG, iced_wgpu::Renderer> {
     let spacer = vertical_space(Length::FillPortion(1));
-    let content = scrollable(content)
-        .height(Length::FillPortion(7));
+    // Scrollable so the menu still fits on small/laptop screens (issue #16),
+    // with the content kept centred and at a readable width.
+    let content = container(content).max_width(650);
+    let content = container(content).width(Length::Fill).center_x();
+    let content = scrollable(content).height(Length::FillPortion(7));
 
     col![spacer, content]
         .width(Length::Fill)
