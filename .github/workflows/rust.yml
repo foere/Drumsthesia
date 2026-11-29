@@ -3,7 +3,6 @@ name: Build
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -78,18 +77,35 @@ jobs:
           name: drumsthesia-macos
           path: Drumsthesia-macos.zip
 
-  # On a version tag (e.g. v0.1.0), publish a GitHub Release with the builds.
+  # On main, publish a GitHub Release for the version in Cargo.toml if it
+  # doesn't exist yet (so bumping the version is what makes a release).
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: [build_ubuntu, build_windows, build_macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - name: Check version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=v$(grep -m1 '^version' src/Cargo.toml | cut -d'"' -f2)
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
+        if: steps.version.outputs.exists != 'true'
         with:
           path: artifacts
       - name: Zip builds
+        if: steps.version.outputs.exists != 'true'
         run: |
           mkdir -p release
           cd artifacts
@@ -98,12 +114,15 @@ jobs:
           cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
           ls -la ../release
       - name: Publish release
+        if: steps.version.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/*.zip \
+          gh release create "$TAG" release/*.zip \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Drumsthesia $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Drumsthesia $TAG" \
             --notes-file - <<'NOTES'
           Free, open-source drum practice for electronic kits.
 

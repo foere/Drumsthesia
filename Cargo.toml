@@ -1,6 +1,6 @@
 [package]
 name = "drumsthesia"
-version = "0.0.1"
+version = "0.1.0"
 authors = ["Rodrigo Watanabe <rodrigo@wtnb.io>"]
 edition = "2021"
 default-run = "drumsthesia"
