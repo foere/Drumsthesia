@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -76,3 +77,42 @@ jobs:
         with:
           name: drumsthesia-macos
           path: Drumsthesia-macos.zip
+
+  # On a version tag (e.g. v0.1.0), publish a GitHub Release with the builds.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build_ubuntu, build_windows, build_macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Zip builds
+        run: |
+          mkdir -p release
+          cd artifacts
+          (cd drumsthesia-linux && chmod +x drumsthesia && zip -qr ../../release/Drumsthesia-linux.zip .)
+          (cd drumsthesia-windows && zip -qr ../../release/Drumsthesia-windows.zip .)
+          cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
+          ls -la ../release
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Drumsthesia $GITHUB_REF_NAME" \
+            --notes-file - <<'NOTES'
+          Free, open-source drum practice for electronic kits.
+
+          **Downloads:** pick the zip for your system below.
+          - **Windows:** unzip and run `drumsthesia.exe`.
+          - **macOS:** unzip and open `Drumsthesia.app`. The app isn't signed yet, so the first time right-click it and choose **Open**.
+          - **Linux:** unzip and run `./drumsthesia`.
+
+          **First steps:** connect your e-kit, open **Pad Setup** to check your pads and calibrate latency (press `C`), then try the built-in **Lessons & Songs** or open your own MIDI / Guitar Pro file.
+
+          This is an early test release. Please report problems or ideas in the Issues tab.
+          NOTES

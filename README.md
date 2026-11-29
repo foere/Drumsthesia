@@ -4,10 +4,9 @@ Drumsthesia is the perfect tool for begginer drummers who want to take their ski
 
 **Demo:** [Check out the demo video on YouTube!](https://youtu.be/cx1214efD6o)
 
-**Download:** [Get the latest release on our Releases Page](https://github.com/rwtnb/Drumsthesia/releases)
+**Download:** [Get the latest release on the Releases page](https://github.com/foere/Drumsthesia/releases)
 
-Drumsthesia is available for MacOS, Linux (untested), and Windows (untested). 
-**PS:** If you're downloading the Linux or Windows binaries, you'll have to also download the [SoundFont](https://github.com/rwtnb/Drumsthesia/raw/main/Arachno%20SoundFont%20-%20Version%201.0.sf2) file for the synthesizer.
+Drumsthesia is available for macOS, Windows and Linux. The downloads include the drum sounds (SoundFont).
 
 ## Features
 
@@ -100,7 +99,7 @@ Hey, you're already jammin' with Drumsthesia - why not help us make it even bett
 
 ### Building from source
 
- - Clone the repository: `git clone https://github.com/rwtnb/Drumsthesia.git`
+ - Clone the repository: `git clone https://github.com/foere/Drumsthesia.git`
  - Navigate to the project directory: `cd Drumsthesia`
  - On Linux, install the build dependencies first, e.g. on Ubuntu/Debian: `sudo apt install libasound2-dev libgtk-3-dev libudev-dev`. The app also needs `libxkbcommon-x11` at runtime, which desktop systems already have.
  - Build the project: `cargo build --release`
