@@ -16,6 +16,14 @@ pub mod input_manager;
 
 pub mod config;
 
+pub mod scoring;
+
+pub mod practice_loop;
+
+pub mod calibration;
+
+pub mod lessons;
+
 pub mod target;
 
 use futures::Future;

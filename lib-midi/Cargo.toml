@@ -6,3 +6,8 @@ edition = "2021"
 
 [dependencies]
 midly = "0.5.3"
+guitarpro = "0.5.0"
+
+[dev-dependencies]
+zip = "9.6.1"
+quick-xml = { version = "0.42", features = ["serialize"] }

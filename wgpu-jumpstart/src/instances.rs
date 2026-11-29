@@ -26,6 +26,16 @@ where
         }
     }
 
+    /// Like `update`, but reallocates the GPU buffer first if `data` no longer fits.
+    pub fn update_or_grow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let needed = (std::mem::size_of::<I>() * self.data.len()) as u64;
+        if needed > self.buffer.size() {
+            let capacity = (self.data.len() * 2).max(64);
+            self.buffer = Self::new(device, capacity).buffer;
+        }
+        self.update(queue);
+    }
+
     pub fn update(&self, queue: &wgpu::Queue) {
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.data));
     }

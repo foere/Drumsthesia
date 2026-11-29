@@ -1,17 +1,21 @@
 #![cfg(feature = "app")]
 
+use std::sync::Arc;
+
 use drumsthesia::{
-    scene::{menu_scene, playing_scene, scene_manager, SceneType},
+    scene::{menu_scene, pad_setup_scene, playing_scene, scene_manager, SceneType},
     target::Target,
-    utils::window::WindowState,
+    utils::{keys::KeyboardInput, window::WindowState},
     Gpu, NeothesiaEvent,
 };
 
 use lib_midi::MidiEvent;
 use wgpu_jumpstart::Surface;
 use winit::{
-    event::WindowEvent,
-    event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
+    application::ApplicationHandler,
+    event::{ElementState, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
+    window::{Window, WindowId},
 };
 
 pub struct Drumsthesia {
@@ -41,11 +45,21 @@ impl Drumsthesia {
         }
     }
 
-    pub fn window_event(&mut self, event: &WindowEvent, control_flow: &mut ControlFlow) {
+    fn toggle_fullscreen(&mut self) {
+        let window = &self.target.window;
+        if window.fullscreen().is_some() {
+            window.set_fullscreen(None);
+        } else {
+            let monitor = window.current_monitor();
+            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(monitor)));
+        }
+    }
+
+    pub fn window_event(&mut self, event: &WindowEvent, event_loop: &ActiveEventLoop) {
         self.target.window_state.window_event(event);
 
-        match &event {
-            WindowEvent::Resized(_) => {
+        match event {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.surface.resize_swap_chain(
                     &self.target.gpu.device,
                     self.target.window_state.physical_size.width,
@@ -57,34 +71,17 @@ impl Drumsthesia {
 
                 self.target.gpu.submit();
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                // TODO: Check if this update is needed;
-                self.target.resize();
-                self.game_scene.resize(&mut self.target);
-            }
-            WindowEvent::KeyboardInput {
-                input:
-                    winit::event::KeyboardInput {
-                        state: winit::event::ElementState::Pressed,
-                        virtual_keycode: Some(winit::event::VirtualKeyCode::F),
-                        ..
-                    },
-                ..
-            } => {
-                if self.target.window.fullscreen().is_some() {
-                    self.target.window.set_fullscreen(None);
-                } else {
-                    let monitor = self.target.window.current_monitor();
-                    if let Some(monitor) = monitor {
-                        let f = winit::window::Fullscreen::Borderless(Some(monitor));
-                        self.target.window.set_fullscreen(Some(f));
-                    } else {
-                        let f = winit::window::Fullscreen::Borderless(None);
-                        self.target.window.set_fullscreen(Some(f));
-                    }
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                let input = KeyboardInput::from_winit(key);
+                if input.state == ElementState::Pressed
+                    && !input.repeat
+                    && input.virtual_keycode == Some(drumsthesia::utils::keys::VirtualKeyCode::F)
+                {
+                    self.toggle_fullscreen();
                 }
+                self.game_scene.keyboard_input(&mut self.target, &input);
             }
-            WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+            WindowEvent::CloseRequested => event_loop.exit(),
             _ => {}
         }
 
@@ -95,19 +92,21 @@ impl Drumsthesia {
         self.game_scene.midi_event(&mut self.target, event);
     }
 
-    pub fn neothesia_event(&mut self, event: &NeothesiaEvent, control_flow: &mut ControlFlow) {
+    pub fn neothesia_event(&mut self, event: &NeothesiaEvent, event_loop: &ActiveEventLoop) {
         match event {
             NeothesiaEvent::MainMenu(event) => match event {
                 menu_scene::Event::Play => {
                     let to = playing_scene::PlayingScene::new(&mut self.target);
                     self.game_scene.transition_to(&mut self.target, to);
                 }
+                menu_scene::Event::PadSetup => {
+                    let to = pad_setup_scene::PadSetupScene::new(&mut self.target);
+                    self.game_scene.transition_to(&mut self.target, to);
+                }
             },
             NeothesiaEvent::GoBack => match self.game_scene.scene_type() {
-                SceneType::MainMenu => {
-                    *control_flow = ControlFlow::Exit;
-                }
-                SceneType::Playing => {
+                SceneType::MainMenu => event_loop.exit(),
+                SceneType::Playing | SceneType::PadSetup => {
                     let to = menu_scene::MenuScene::new(&mut self.target);
                     self.game_scene.transition_to(&mut self.target, to);
                 }
@@ -129,11 +128,20 @@ impl Drumsthesia {
     }
 
     pub fn render(&mut self) {
-        let frame = loop {
-            let swap_chain_output = self.surface.get_current_texture();
-            match swap_chain_output {
-                Ok(s) => break s,
-                Err(err) => log::warn!("{:?}", err),
+        let frame = match self.surface.get_current_texture() {
+            Ok(frame) => frame,
+            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+                // Reconfigure and try again next frame.
+                self.surface.resize_swap_chain(
+                    &self.target.gpu.device,
+                    self.target.window_state.physical_size.width,
+                    self.target.window_state.physical_size.height,
+                );
+                return;
+            }
+            Err(err) => {
+                log::warn!("{:?}", err);
+                return;
             }
         };
 
@@ -152,91 +160,93 @@ impl Drumsthesia {
                 self.target.window_state.logical_size.width,
                 self.target.window_state.logical_size.height,
             ),
+            self.target.window_state.scale_factor as f32,
             &mut self.target.gpu,
             view,
         );
 
         self.target.gpu.submit();
+        self.target.window.pre_present_notify();
         frame.present();
+    }
+
+    fn frame(&mut self) {
+        self.game_scene.main_events_cleared(&mut self.target);
+        self.update();
+        self.render();
+    }
+}
+
+/// winit application: creates the window once the event loop is running.
+struct App {
+    proxy: EventLoopProxy<NeothesiaEvent>,
+    app: Option<Drumsthesia>,
+}
+
+impl ApplicationHandler<NeothesiaEvent> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.app.is_some() {
+            return;
+        }
+
+        let attributes = Window::default_attributes()
+            .with_title("Drumsthesia")
+            .with_inner_size(winit::dpi::LogicalSize::new(1080.0, 720.0));
+
+        #[cfg(target_os = "windows")]
+        let attributes = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            // OLE drag-and-drop conflicts with the native file dialog.
+            attributes.with_drag_and_drop(false)
+        };
+
+        let window = Arc::new(event_loop.create_window(attributes).expect("create window"));
+        let window_state = WindowState::new(&window);
+
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+        let size = window.inner_size();
+        let (gpu, surface) = drumsthesia::block_on(Gpu::for_window(
+            &instance,
+            window.clone(),
+            size.width,
+            size.height,
+        ))
+        .expect("initialise GPU");
+
+        let proxy = drumsthesia::EventLoopProxy::new_winit(self.proxy.clone());
+        let format = surface.format();
+        let target = Target::new(window.clone(), window_state, proxy, gpu, format);
+
+        self.app = Some(Drumsthesia::new(target, surface));
+        window.request_redraw();
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: NeothesiaEvent) {
+        if let Some(app) = &mut self.app {
+            app.neothesia_event(&event, event_loop);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(app) = &mut self.app else { return };
+        if let WindowEvent::RedrawRequested = event {
+            app.frame();
+            app.target.window.request_redraw();
+        } else {
+            app.window_event(&event, event_loop);
+        }
     }
 }
 
 fn main() {
-    let builder = winit::window::WindowBuilder::new().with_inner_size(winit::dpi::LogicalSize {
-        width: 1080.0,
-        height: 720.0,
-    });
-
-    let (event_loop, target, surface) = init(builder);
-
-    let mut app = Drumsthesia::new(target, surface);
-
-    // Investigate:
-    // https://github.com/gfx-rs/wgpu-rs/pull/306
-
-    event_loop.run(move |event, _, control_flow| {
-        use winit::event::Event;
-        match &event {
-            Event::UserEvent(event) => {
-                app.neothesia_event(event, control_flow);
-            }
-            Event::MainEventsCleared => {
-                app.game_scene.main_events_cleared(&mut app.target);
-
-                app.update();
-                app.target.window.request_redraw();
-            }
-            Event::WindowEvent { event, .. } => {
-                app.window_event(event, control_flow);
-            }
-            Event::RedrawRequested(_) => {
-                app.render();
-            }
-            _ => {}
-        }
-    });
-}
-
-pub fn init(builder: winit::window::WindowBuilder) -> (EventLoop<NeothesiaEvent>, Target, Surface) {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("neothesia=info"))
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("drumsthesia=info"))
         .init();
 
-    let event_loop = EventLoopBuilder::with_user_event().build();
+    let event_loop = EventLoop::<NeothesiaEvent>::with_user_event()
+        .build()
+        .expect("create event loop");
     let proxy = event_loop.create_proxy();
 
-    let builder = builder.with_title("Drumsthesia");
-
-    #[cfg(target_os = "windows")]
-    let builder = {
-        use winit::platform::windows::WindowBuilderExtWindows;
-        builder.with_drag_and_drop(false)
-    };
-
-    #[cfg(any(
-        target_os = "linux",
-        target_os = "dragonfly",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    ))]
-    let builder = {
-        use winit::platform::unix::WindowBuilderExtUnix;
-        builder.with_wayland_csd_theme(winit::window::Theme::Dark)
-    };
-
-    let window = builder.build(&event_loop).unwrap();
-
-    let window_state = WindowState::new(&window);
-    let instance = wgpu::Instance::new(wgpu_jumpstart::default_backends());
-
-    let size = window.inner_size();
-    let (gpu, surface) =
-        drumsthesia::block_on(Gpu::for_window(&instance, &window, size.width, size.height))
-            .unwrap();
-
-    let proxy = drumsthesia::EventLoopProxy::new_winit(proxy);
-
-    let target = Target::new(window, window_state, proxy, gpu);
-
-    (event_loop, target, surface)
+    let mut app = App { proxy, app: None };
+    event_loop.run_app(&mut app).expect("event loop");
 }

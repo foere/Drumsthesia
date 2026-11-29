@@ -3,8 +3,10 @@ use midly::MidiMessage;
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 use winit::{
     dpi::PhysicalPosition,
-    event::{ElementState, KeyboardInput, MouseButton},
+    event::{ElementState, MouseButton},
 };
+
+use crate::utils::keys::KeyboardInput;
 
 mod rewind_controler;
 use rewind_controler::RewindController;
@@ -21,14 +23,52 @@ pub struct MidiPlayer {
     drums_volume: u8,
     music_volume: u8,
     metronome_volume: u8,
+    count_in: Option<CountIn>,
+}
+
+/// One bar of clicks during the lead-in, ending at song time 0.
+#[derive(Clone, Copy)]
+pub struct CountIn {
+    pub beats: u8,
+    /// Beat length in song seconds.
+    pub beat: f32,
+}
+
+impl CountIn {
+    /// Song time of count-in beat `k` (0-based).
+    fn beat_time(&self, k: u8) -> f32 {
+        -((self.beats - k) as f32) * self.beat
+    }
+
+    /// The count-in number (1-based) being shown at song time `t`, if any.
+    pub fn number_at(&self, t: f32) -> Option<u8> {
+        (0..self.beats)
+            .rev()
+            .find(|&k| t >= self.beat_time(k))
+            .filter(|_| t < 0.0)
+            .map(|k| k + 1)
+    }
 }
 
 impl MidiPlayer {
     pub fn new(target: &mut Target) -> Self {
         let midi_file = target.midi_file.as_ref().unwrap();
 
+        let count_in = target.config.count_in.then(|| CountIn {
+            beats: midi_file.grid.first_bar_beats(),
+            beat: midi_file.grid.first_beat_duration().as_secs_f32(),
+        });
+        // Make the lead-in long enough for a full count-in bar plus a moment to get ready.
+        let lead_in = count_in
+            .map(|c| c.beats as f32 * c.beat + 1.0)
+            .unwrap_or(0.0)
+            .max(4.0);
+
         let mut player = Self {
-            playback: lib_midi::PlaybackState::new(Duration::from_secs(4), &midi_file.merged_track),
+            playback: lib_midi::PlaybackState::new(
+                Duration::from_secs_f32(lead_in),
+                &midi_file.merged_track,
+            ),
             rewind_controller: RewindController::None,
             output_manager: target.output_manager.clone(),
             midi_file: midi_file.clone(),
@@ -37,6 +77,7 @@ impl MidiPlayer {
             drums_volume: target.config.drums_volume,
             music_volume: target.config.music_volume,
             metronome_volume: target.config.metronome_volume,
+            count_in,
         };
 
         player.update(target, Duration::ZERO);
@@ -73,7 +114,9 @@ impl MidiPlayer {
 
         let elapsed = (delta / 10) * (target.config.speed_multiplier * 10.0) as u32;
 
+        let before = self.time_without_lead_in();
         let events = self.playback.update(&self.midi_file.merged_track, elapsed);
+        self.play_count_in(before, self.time_without_lead_in());
 
         events.iter().for_each(|event| {
             let is_drum_channel = event.channel == midly::num::u7::new(9);
@@ -135,6 +178,48 @@ impl MidiPlayer {
         } else {
             Some(events)
         }
+    }
+
+    fn play_count_in(&mut self, before: f32, now: f32) {
+        use lib_midi::metronome::*;
+        let Some(count_in) = self.count_in else { return };
+        if now <= before {
+            return;
+        }
+        let mut output = self.output_manager.borrow_mut();
+        for k in 0..count_in.beats {
+            let t = count_in.beat_time(k);
+            if before < t && t <= now {
+                let channel = METRONOME_CHANNEL;
+                if k == 0 {
+                    output.midi_event(
+                        channel,
+                        MidiMessage::ProgramChange {
+                            program: midly::num::u7::new(METRONOME_PROGRAM),
+                        },
+                    );
+                }
+                let key = midly::num::u7::new(if k == 0 { ACCENT_KEY } else { REGULAR_KEY });
+                output.midi_event(
+                    channel,
+                    MidiMessage::NoteOn {
+                        key,
+                        vel: midly::num::u7::new(if k == 0 { 127 } else { 90 }),
+                    },
+                );
+                output.midi_event(
+                    channel,
+                    MidiMessage::NoteOff {
+                        key,
+                        vel: midly::num::u7::new(0),
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn count_in(&self) -> Option<CountIn> {
+        self.count_in
     }
 
     fn clear(&mut self) {
@@ -208,6 +293,18 @@ impl MidiPlayer {
         self.set_time(Duration::from_secs_f32(
             (p * self.playback.lenght().as_secs_f32()).max(0.0),
         ));
+    }
+
+    /// Jump to a time on the song clock (the same clock as `time_without_lead_in`).
+    pub fn set_song_time(&mut self, secs: f32) {
+        let t = (secs + self.playback.leed_in().as_secs_f32()).max(0.0);
+        self.set_time(Duration::from_secs_f32(t));
+    }
+
+    /// Where a song-clock time falls on the progress bar (0..=1).
+    pub fn song_time_to_percentage(&self, secs: f32) -> f32 {
+        let t = secs + self.playback.leed_in().as_secs_f32();
+        (t / self.playback.lenght().as_secs_f32()).clamp(0.0, 1.0)
     }
 
     pub fn percentage(&self) -> f32 {
@@ -288,5 +385,21 @@ impl WaitForNotes {
     pub fn are_required_keys_pressed(&mut self) -> bool {
         self.check_and_drain();
         self.required_notes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CountIn;
+
+    #[test]
+    fn count_in_numbers() {
+        let c = CountIn { beats: 4, beat: 0.5 };
+        assert_eq!(c.number_at(-2.5), None);
+        assert_eq!(c.number_at(-2.0), Some(1));
+        assert_eq!(c.number_at(-1.6), Some(1));
+        assert_eq!(c.number_at(-1.5), Some(2));
+        assert_eq!(c.number_at(-0.1), Some(4));
+        assert_eq!(c.number_at(0.0), None);
     }
 }

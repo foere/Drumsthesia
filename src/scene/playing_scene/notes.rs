@@ -6,6 +6,7 @@ use neothesia_pipelines::waterfall::{NoteInstance, WaterfallPipeline};
 use wgpu_jumpstart::Color;
 
 use super::drum_roll::Lane;
+use super::midi_mapping::get_midi_mapping_for_note;
 
 pub struct Notes {
     notes_pipeline: WaterfallPipeline,
@@ -33,45 +34,29 @@ impl Notes {
         let midi = &target.midi_file.as_ref().unwrap();
         let mut instances = Vec::new();
 
-        if !self.is_vertical_layout {
-            let lane = lanes.first().unwrap();
-            let metronome_grid = [0.05, 0.05, 0.05];
-            let metronome_events = midi
-                .merged_track
-                .events
-                .iter()
-                .filter(|n| n.channel == 15);
-
-            for (i, event) in metronome_events.clone().enumerate() {
-                let ref_event = if i == 0 {
-                    metronome_events.clone().next()
-                } else {
-                    metronome_events.clone().nth(i - 1)
-                };
-
-                if ref_event.is_none() {
-                    log::error!("failed to find metronome events");
-                    continue;
-                }
-
-                let ref_event = ref_event.unwrap();
-
-                let grid_size = if i == 0 {
-                    (ref_event.timestamp - event.timestamp).as_secs_f32()
-                } else {
-                    (event.timestamp - ref_event.timestamp).as_secs_f32()
-                };
-
-                let x = event.timestamp.as_secs_f32() - grid_size * 2.0;
-                let h = lanes.len() as f32 * lane.size.h;
-
-                instances.push(NoteInstance {
-                    position: [x, lane.pos.y],
-                    size: [1.0, h],
-                    color: metronome_grid,
-                    radius: 0.0,
-                });
-            }
+        // Beat and bar lines (upstream #12): faint on beats, brighter on bars.
+        let first = lanes.first().unwrap();
+        let last = lanes.last().unwrap();
+        for beat in midi.grid.beats.iter() {
+            let (color, thickness) = if beat.is_bar_start {
+                ([0.16, 0.16, 0.16], 2.0)
+            } else {
+                ([0.06, 0.06, 0.06], 1.0)
+            };
+            let t = beat.time.as_secs_f32();
+            let (position, size) = if self.is_vertical_layout {
+                let w = last.pos.x + last.size.w - first.pos.x;
+                ([first.pos.x, t], [w, thickness])
+            } else {
+                let h = last.pos.y + last.size.h - first.pos.y;
+                ([t, first.pos.y], [thickness, h])
+            };
+            instances.push(NoteInstance {
+                position,
+                size,
+                color,
+                radius: 0.0,
+            });
         }
 
         for note in midi
@@ -80,7 +65,8 @@ impl Notes {
             .iter()
             .filter(|n| n.channel == 9)
         {
-            match lanes.iter().find(|i| i.mapping.accept_note(note.note)) {
+            let lane_id = get_midi_mapping_for_note(note.note).map(|m| m.id);
+            match lanes.iter().find(|i| Some(i.mapping.id) == lane_id) {
                 None => {
                     println!("missing mapping for note {}", note.note);
                 }

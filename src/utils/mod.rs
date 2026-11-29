@@ -1,5 +1,6 @@
 pub mod resources;
 pub mod window;
+pub mod keys;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Point<T> {

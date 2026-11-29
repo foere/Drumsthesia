@@ -2,6 +2,7 @@
 pub enum GpuInitError {
     AdapterRequest,
     DeviceRequest(wgpu::RequestDeviceError),
+    Surface(String),
 
     #[cfg(target_arch = "wasm32")]
     AppendToBody,

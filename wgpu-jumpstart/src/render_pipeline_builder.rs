@@ -14,7 +14,8 @@ impl<'a> RenderPipelineBuilder<'a> {
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: vertex_module,
-                    entry_point,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
                     buffers: &[],
                 },
                 fragment: None,
@@ -26,6 +27,7 @@ impl<'a> RenderPipelineBuilder<'a> {
                     alpha_to_coverage_enabled: false,
                 },
                 multiview: None,
+                cache: None,
             },
         }
     }
@@ -37,7 +39,8 @@ impl<'a> RenderPipelineBuilder<'a> {
     ) -> Self {
         self.render_pipeline_descriptor.fragment = Some(wgpu::FragmentState {
             module: fragment_module,
-            entry_point,
+            entry_point: Some(entry_point),
+            compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: super::TEXTURE_FORMAT,
                 blend: Some(wgpu::BlendState {

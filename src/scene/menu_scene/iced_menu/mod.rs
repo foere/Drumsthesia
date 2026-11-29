@@ -1,39 +1,44 @@
 use std::{path::PathBuf, rc::Rc};
 
-use iced_graphics::{
+use iced_wgpu::core::{
     alignment::{Horizontal, Vertical},
-    Alignment,
-};
-use iced_native::{
-    column as col,
     image::Handle as ImageHandle,
-    row,
-    widget::{self, button, checkbox, container, image, pick_list, slider, text, vertical_space},
-    Command, Length, Padding,
+    Alignment, Length, Padding, Theme,
+};
+use iced_widget::{
+    button, checkbox, column as col, container, image, pick_list, row, scrollable, slider, space,
+    text,
 };
 
 use crate::{
     config::PlayingSceneLayout,
     output_manager::OutputDescriptor,
-    scene::menu_scene::neo_btn::neo_button,
+    scene::menu_scene::neo_btn::{neo_button, neo_button_with},
     target::Target,
-    ui::iced_state::{Element, Program},
+    ui::iced_state::{Command, Element, Program},
     NeothesiaEvent,
 };
 
 mod theme;
+pub(crate) use theme::neo_button as theme_neo_button;
+
+type Renderer = iced_wgpu::Renderer;
 
 type InputDescriptor = midi_io::MidiInputPort;
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Tick,
+    PadSetup,
+    LoadLesson(usize),
+    LoadRecent(usize),
 
     SelectOutput(OutputDescriptor),
     SelectInput(InputDescriptor),
 
     OpenMidiFilePicker,
-    MidiFileLoaded(Option<lib_midi::Midi>),
+    /// None = dialog cancelled; Some(Err) = the file couldn't be opened.
+    MidiFileLoaded(Option<Result<lib_midi::Midi, String>>),
 
     OpenSoundFontPicker,
     SoundFontFileLoaded(Option<PathBuf>),
@@ -76,6 +81,37 @@ struct Data {
     selected_layout: PlayingSceneLayout,
 
     logo_handle: ImageHandle,
+
+    /// (title, best accuracy) per built-in lesson.
+    lessons: Vec<(String, Option<f32>)>,
+    /// Why the last file couldn't be opened, shown on the main page.
+    load_error: Option<String>,
+    /// (name, best accuracy, path) per recently opened file.
+    recent: Vec<(String, Option<f32>, PathBuf)>,
+}
+
+fn best_label(best: Option<f32>) -> String {
+    best.map(|a| format!("Best {:.0}%", a)).unwrap_or_default()
+}
+
+fn library_lists(
+    config: &crate::config::Config,
+) -> (Vec<(String, Option<f32>)>, Vec<(String, Option<f32>, PathBuf)>) {
+    let best = |id: &str| config.best_scores.get(id).map(|b| b.accuracy);
+    let lessons = crate::lessons::LESSONS
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let id = l.load().map(|m| m.id).unwrap_or_default();
+            (format!("{}. {}", i + 1, l.title), best(&id))
+        })
+        .collect();
+    let recent = config
+        .recent_files
+        .iter()
+        .map(|r| (r.name.clone(), best(&r.id), r.path.clone()))
+        .collect();
+    (lessons, recent)
 }
 
 pub struct AppUi {
@@ -85,6 +121,7 @@ pub struct AppUi {
 
 impl AppUi {
     pub fn new(target: &mut Target) -> Self {
+        let (lessons, recent) = library_lists(&target.config);
         Self {
             current: Step::Main,
             data: Data {
@@ -108,8 +145,29 @@ impl AppUi {
                 selected_layout: target.config.layout,
                 is_loading: false,
 
-                logo_handle: ImageHandle::from_memory(include_bytes!("../img/banner.png").to_vec()),
+                logo_handle: ImageHandle::from_bytes(include_bytes!("../img/banner.png").to_vec()),
+                lessons,
+                recent,
+                load_error: None,
             },
+        }
+    }
+}
+
+impl AppUi {
+    fn connect_devices(&mut self, target: &mut Target) {
+        if let Some(out) = self.data.selected_output.clone() {
+            let out = match out {
+                #[cfg(feature = "synth")]
+                OutputDescriptor::Synth(_) => OutputDescriptor::Synth(self.data.font_path.clone()),
+                o => o,
+            };
+
+            target.output_manager.borrow_mut().connect(out);
+        }
+
+        if let Some(port) = self.data.selected_input.clone() {
+            target.input_manager.connect_input(port);
         }
     }
 }
@@ -125,37 +183,64 @@ impl Program for AppUi {
             Message::Play => {
                 if self.data.midi_file.is_some() {
                     target.midi_file = self.data.midi_file.take();
-
-                    if let Some(out) = self.data.selected_output.clone() {
-                        let out = match out {
-                            #[cfg(feature = "synth")]
-                            OutputDescriptor::Synth(_) => {
-                                OutputDescriptor::Synth(self.data.font_path.clone())
-                            }
-                            o => o,
-                        };
-
-                        target.output_manager.borrow_mut().connect(out);
-                    }
-
-                    if let Some(port) = self.data.selected_input.clone() {
-                        target.input_manager.connect_input(port);
-                    }
+                    self.connect_devices(target);
 
                     target
                         .proxy
                         .send_event(NeothesiaEvent::MainMenu(super::Event::Play));
                 }
             }
+            Message::PadSetup => {
+                // Pad setup needs the kit connected, and audio for calibration clicks.
+                self.connect_devices(target);
+                target
+                    .proxy
+                    .send_event(NeothesiaEvent::MainMenu(super::Event::PadSetup));
+            }
             Message::OpenMidiFilePicker => {
                 self.data.is_loading = true;
                 return open_midi_file_picker(Message::MidiFileLoaded);
             }
-            Message::MidiFileLoaded(midi) => {
-                if let Some(midi) = midi {
-                    self.data.midi_file = Some(Rc::new(midi));
+            Message::MidiFileLoaded(result) => {
+                match result {
+                    Some(Ok(midi)) => {
+                        target.config.add_recent(&midi);
+                        self.data.recent = library_lists(&target.config).1;
+                        self.data.load_error = None;
+                        if midi.merged_track.notes.iter().any(|n| n.channel == 9) {
+                            self.data.midi_file = Some(Rc::new(midi));
+                        } else {
+                            self.data.load_error =
+                                Some(format!("\"{}\" has no drum track to play", midi.name));
+                        }
+                    }
+                    Some(Err(err)) => self.data.load_error = Some(err),
+                    None => {}
                 }
                 self.data.is_loading = false;
+            }
+            Message::LoadLesson(i) => {
+                if let Some(Ok(midi)) = crate::lessons::LESSONS.get(i).map(|l| l.load()) {
+                    self.data.midi_file = Some(Rc::new(midi));
+                    self.current = Step::Main;
+                }
+            }
+            Message::LoadRecent(i) => {
+                if let Some((_, _, path)) = self.data.recent.get(i).cloned() {
+                    match lib_midi::Midi::new(&path) {
+                        Ok(midi) => {
+                            target.config.add_recent(&midi);
+                            self.data.midi_file = Some(Rc::new(midi));
+                            self.current = Step::Main;
+                        }
+                        Err(err) => {
+                            log::error!("Could not open {:?}: {}", path, err);
+                            // Moved or deleted: drop it from the list.
+                            target.config.recent_files.retain(|r| r.path != path);
+                        }
+                    }
+                    self.data.recent = library_lists(&target.config).1;
+                }
             }
             Message::OpenSoundFontPicker => {
                 self.data.is_loading = true;
@@ -242,26 +327,42 @@ impl Program for AppUi {
         Command::none()
     }
 
-    fn keyboard_input(&self, event: &iced_native::keyboard::Event) -> Option<Message> {
-        use iced_native::keyboard::{Event, KeyCode};
+    fn keyboard_input(&self, event: &iced_wgpu::core::keyboard::Event) -> Option<Message> {
+        use iced_wgpu::core::keyboard::{
+            key::{Code as KeyCode, Physical},
+            Event,
+        };
 
-        if let Event::KeyPressed { key_code, .. } = event {
+        if let Event::KeyPressed {
+            physical_key: Physical::Code(key_code),
+            repeat: false,
+            ..
+        } = event
+        {
             match key_code {
                 KeyCode::Tab => match self.current {
                     Step::Main => Some(Message::OpenMidiFilePicker),
                     Step::Settings => Some(Message::OpenSoundFontPicker),
                     _ => None,
                 },
-                KeyCode::S => match self.current {
+                KeyCode::KeyS => match self.current {
                     Step::Main => Some(Message::GoToPage(Step::Settings)),
                     _ => None,
                 },
-                KeyCode::A => match self.current {
-                    Step::Main => Some(Message::WaitForNotesCheckbox(!self.data.guide_notes)),
+                KeyCode::KeyA => match self.current {
+                    Step::Main => Some(Message::WaitForNotesCheckbox(!self.data.wait_for_notes)),
                     _ => None,
                 },
-                KeyCode::D => match self.current {
+                KeyCode::KeyD => match self.current {
                     Step::Main => Some(Message::GuideNotesCheckbox(!self.data.guide_notes)),
+                    _ => None,
+                },
+                KeyCode::KeyL => match self.current {
+                    Step::Main => Some(Message::GoToPage(Step::Library)),
+                    _ => None,
+                },
+                KeyCode::KeyP => match self.current {
+                    Step::Main => Some(Message::PadSetup),
                     _ => None,
                 },
                 KeyCode::Enter => match self.current {
@@ -272,7 +373,7 @@ impl Program for AppUi {
                 KeyCode::Escape => Some(match self.current {
                     Step::Exit => Message::GoToPage(Step::Main),
                     Step::Main => Message::GoToPage(Step::Exit),
-                    Step::Settings => Message::GoToPage(Step::Main),
+                    Step::Settings | Step::Library => Message::GoToPage(Step::Main),
                 }),
                 _ => None,
             }
@@ -291,6 +392,7 @@ pub enum Step {
     Exit,
     Main,
     Settings,
+    Library,
 }
 
 impl<'a> Step {
@@ -303,13 +405,14 @@ impl<'a> Step {
             Self::Exit => Self::exit(),
             Self::Main => Self::main(data),
             Self::Settings => Self::settings(data),
+            Self::Library => Self::library(data),
         }
     }
 
     fn loading(data: &'a Data) -> Element<'a, Message> {
         let column = col![image(data.logo_handle.clone()), text("Loading...").size(50)]
             .spacing(30)
-            .align_items(Alignment::Center);
+            .align_x(Alignment::Center);
 
         center_x(top_padded(column)).into()
     }
@@ -326,72 +429,93 @@ impl<'a> Step {
                 .on_press(Message::ExitApp),
         ]
         .spacing(5)
-        .height(Length::Units(50));
+        .height(Length::Fixed(50.0));
 
         let controls = col![output, select_row]
-            .align_items(Alignment::Center)
-            .width(Length::Units(650))
+            .align_x(Alignment::Center)
+            .width(Length::Fixed(650.0))
             .spacing(30);
 
-        center_x(controls).center_y().into()
+        center_x(controls).center_y(Length::Fill).into()
     }
 
     fn main(data: &'a Data) -> Element<'a, Message> {
         let buttons = col![
-            neo_button("Select File")
+            neo_button("Lessons & Songs")
+                .on_press(Message::GoToPage(Step::Library))
+                .width(Length::Fill)
+                .height(Length::Fixed(64.0)),
+            neo_button("Open File")
                 .on_press(Message::OpenMidiFilePicker)
                 .width(Length::Fill)
-                .height(Length::Units(80)),
+                .height(Length::Fixed(64.0)),
+            neo_button("Pad Setup")
+                .on_press(Message::PadSetup)
+                .width(Length::Fill)
+                .height(Length::Fixed(64.0)),
             neo_button("Settings")
                 .on_press(Message::GoToPage(Step::Settings))
                 .width(Length::Fill)
-                .height(Length::Units(80)),
+                .height(Length::Fixed(64.0)),
             neo_button("Exit")
                 .on_press(Message::GoToPage(Step::Exit))
                 .width(Length::Fill)
-                .height(Length::Units(80))
+                .height(Length::Fixed(64.0))
         ]
-        .width(Length::Units(450))
+        .width(Length::Fixed(450.0))
         .spacing(10);
 
         let column = col![image(data.logo_handle.clone()), buttons]
             .spacing(40)
-            .align_items(Alignment::Center);
+            .align_x(Alignment::Center);
 
         let mut content = top_padded(column);
 
+        if let Some(err) = &data.load_error {
+            content = content.push(
+                container(text(format!("Couldn't open that file: {err}")).size(20))
+                    .center_x(Length::Fill)
+                    .padding(10),
+            );
+        }
+
         if data.midi_file.is_some() {
             let guide_notes =
-                checkbox("Guide Notes", data.guide_notes, Message::GuideNotesCheckbox)
-                    .style(theme::checkbox());
+                checkbox(data.guide_notes)
+                    .label("Guide Notes")
+                    .on_toggle(Message::GuideNotesCheckbox)
+                    .style(theme::checkbox);
 
-            let mute_drums = checkbox("Mute Drums", data.mute_drums, Message::MuteDrumsCheckbox)
-                .style(theme::checkbox());
+            let mute_drums = checkbox(data.mute_drums)
+                .label("Mute Drums")
+                .on_toggle(Message::MuteDrumsCheckbox)
+                .style(theme::checkbox);
 
-            let wait_for_notes = checkbox(
-                "Wait For Notes",
-                data.wait_for_notes,
-                Message::WaitForNotesCheckbox,
-            )
-            .style(theme::checkbox());
+            let wait_for_notes = checkbox(data.wait_for_notes)
+                .label("Wait For Notes")
+                .on_toggle(Message::WaitForNotesCheckbox)
+                .style(theme::checkbox);
 
             let play = neo_button("Play")
-                .height(Length::Units(60))
-                .min_width(80)
+                .height(Length::Fixed(60.0))
+                .width(Length::Fixed(90.0))
                 .on_press(Message::Play);
 
-            let row = row![guide_notes, mute_drums, wait_for_notes, play]
+            let song = text(data.midi_file.as_ref().map_or(String::new(), |m| m.name.clone()))
+                .size(24)
+                .align_y(Vertical::Center);
+
+            let row = row![song, guide_notes, mute_drums, wait_for_notes, play]
                 .spacing(20)
-                .align_items(Alignment::Center);
+                .align_y(Alignment::Center);
 
             let container = container(row)
-                .width(Length::Fill)
-                .align_x(Horizontal::Right)
+                .align_right(Length::Fill)
                 .padding(Padding {
-                    top: 0,
-                    right: 10,
-                    bottom: 10,
-                    left: 0,
+                    top: 0.0,
+                    right: 10.0,
+                    bottom: 10.0,
+                    left: 0.0,
                 });
 
             content = content.push(container);
@@ -400,28 +524,81 @@ impl<'a> Step {
         center_x(content).into()
     }
 
+    fn library(data: &'a Data) -> Element<'a, Message> {
+        let item = |label: &str, best: Option<f32>, msg: Message| {
+            let content = row![
+                text(label.to_string()).size(22).width(Length::Fill),
+                text(best_label(best)).size(18),
+            ]
+            .align_y(Alignment::Center)
+            .padding(Padding {
+                top: 0.0,
+                right: 12.0,
+                bottom: 0.0,
+                left: 12.0,
+            });
+            neo_button_with(content)
+                .on_press(msg)
+                .width(Length::Fill)
+                .height(Length::Fixed(44.0))
+        };
+
+        let mut list = col![text("Lessons").size(30)].spacing(8);
+        for (i, (title, best)) in data.lessons.iter().enumerate() {
+            list = list.push(item(title, *best, Message::LoadLesson(i)));
+        }
+
+        list = list.push(space().height(16));
+        list = list.push(text("Recent songs").size(30));
+        if data.recent.is_empty() {
+            list = list.push(text("Songs you open with Open File appear here.").size(18));
+        }
+        for (i, (name, best, _)) in data.recent.iter().enumerate() {
+            list = list.push(item(name, *best, Message::LoadRecent(i)));
+        }
+
+        let back = row![neo_button("Back")
+            .on_press(Message::GoToPage(Step::Main))
+            .width(Length::Fill),]
+        .width(Length::Shrink)
+        .height(Length::Fixed(50.0));
+
+        let column = col![list.width(Length::Fill), back]
+            .spacing(30)
+            .padding(Padding {
+                top: 30.0,
+                right: 0.0,
+                bottom: 30.0,
+                left: 0.0,
+            })
+            .align_x(Alignment::Center);
+
+        center_x(top_padded(column)).into()
+    }
+
     fn settings(data: &'a Data) -> Element<'a, Message> {
         let outputs = &data.outputs;
         let selected_output = data.selected_output.clone();
 
         let is_synth = matches!(selected_output, Some(OutputDescriptor::Synth(_)));
 
-        let output_list = pick_list(outputs, selected_output, Message::SelectOutput)
+        let output_list = pick_list(outputs.as_slice(), selected_output, Message::SelectOutput)
             .width(Length::Fill)
-            .style(theme::pick_list());
+            .style(theme::pick_list)
+            .menu_style(theme::menu);
 
         let output_title = text("Output:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let output_list = if is_synth {
             let btn = button(centered_text("SoundFont"))
-                .width(Length::Units(50))
+                .width(Length::Fixed(50.0))
                 .on_press(Message::OpenSoundFontPicker)
-                .style(theme::button());
+                .style(theme::button);
 
             row![
-                output_title.width(Length::Units(60)),
+                output_title.width(Length::Fixed(60.0)),
                 output_list.width(Length::FillPortion(3)),
                 btn.width(Length::FillPortion(1))
             ]
@@ -433,75 +610,77 @@ impl<'a> Step {
         let inputs = &data.inputs;
         let selected_input = data.selected_input.clone();
 
-        let input_list = pick_list(inputs, selected_input, Message::SelectInput)
+        let input_list = pick_list(inputs.as_slice(), selected_input, Message::SelectInput)
             .width(Length::Fill)
-            .style(theme::pick_list());
+            .style(theme::pick_list)
+            .menu_style(theme::menu);
 
         let input_title = text("Input:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let input_list = row![
-            input_title.width(Length::Units(60)),
+            input_title.width(Length::Fixed(60.0)),
             input_list.width(Length::FillPortion(3)),
         ]
         .spacing(10);
 
         let selected_layout = Some(data.selected_layout);
-        let layout_list = pick_list(&data.layouts, selected_layout, Message::SelectLayout)
+        let layout_list = pick_list(data.layouts.as_slice(), selected_layout, Message::SelectLayout)
             .width(Length::Fill)
-            .style(theme::pick_list());
+            .style(theme::pick_list)
+            .menu_style(theme::menu);
 
         let layout_title = text("Layout:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let layout_list = row![
-            layout_title.width(Length::Units(60)),
+            layout_title.width(Length::Fixed(60.0)),
             layout_list.width(Length::FillPortion(3)),
         ]
         .spacing(10);
 
         let metronome_volume_title = text("Metronome:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let metronome_volume =
             slider(0..=127, data.metronome_volume, Message::MetronomeVolumeSlider)
             .width(Length::Fill)
-            .style(theme::slider());
+            .style(theme::slider);
 
         let metronome_volume_list = row![
-            metronome_volume_title.width(Length::Units(120)),
+            metronome_volume_title.width(Length::Fixed(120.0)),
             metronome_volume.width(Length::FillPortion(3))
         ]
         .spacing(10);
 
         let drums_volume_title = text("Drums:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let drums_volume =
             slider(0..=127, data.drums_volume, Message::DrumsVolumeSlider)
             .width(Length::Fill)
-            .style(theme::slider());
+            .style(theme::slider);
 
         let drums_volume_list = row![
-            drums_volume_title.width(Length::Units(120)),
+            drums_volume_title.width(Length::Fixed(120.0)),
             drums_volume.width(Length::FillPortion(3))
         ]
         .spacing(10);
 
         let music_volume_title = text("Music:")
-            .vertical_alignment(Vertical::Center)
-            .height(Length::Units(30));
+            .align_y(Vertical::Center)
+            .height(Length::Fixed(30.0));
 
         let music_volume = slider(0..=127, data.music_volume, Message::MusicVolumeSlider)
             .width(Length::Fill)
-            .style(theme::slider());
+            .style(theme::slider);
 
         let music_volume_list = row![
-            music_volume_title.width(Length::Units(120)),
+            music_volume_title.width(Length::Fixed(120.0)),
             music_volume.width(Length::FillPortion(3))
         ]
         .spacing(10);
@@ -510,7 +689,7 @@ impl<'a> Step {
             .on_press(Message::GoToPage(Step::Main))
             .width(Length::Fill),]
         .width(Length::Shrink)
-        .height(Length::Units(50));
+        .height(Length::Fixed(50.0));
 
         let column = col![
             image(data.logo_handle.clone()),
@@ -526,50 +705,53 @@ impl<'a> Step {
             buttons
         ]
         .spacing(40)
-        .align_items(Alignment::Center);
+        .align_x(Alignment::Center);
 
         center_x(top_padded(column)).into()
     }
 }
 
-fn centered_text<'a>(label: impl ToString) -> widget::Text<'a, iced_wgpu::Renderer> {
-    text(label)
-        .horizontal_alignment(Horizontal::Center)
-        .vertical_alignment(Vertical::Center)
+fn centered_text<'a>(label: impl ToString) -> iced_widget::Text<'a, Theme, Renderer> {
+    text(label.to_string())
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
 }
 
 fn top_padded<'a, MSG: 'a>(
     content: impl Into<Element<'a, MSG>>,
-) -> widget::Column<'a, MSG, iced_wgpu::Renderer> {
-    let spacer = vertical_space(Length::FillPortion(1));
-    let content = container(content)
-        .height(Length::FillPortion(4))
-        .center_x()
-        .max_width(650);
+) -> iced_widget::Column<'a, MSG, Theme, Renderer> {
+    let spacer = space().height(Length::FillPortion(1));
+    // Scrollable so the menu still fits on small/laptop screens (issue #16),
+    // with the content kept centred and at a readable width.
+    let content = container(content).max_width(650);
+    let content = container(content).center_x(Length::Fill);
+    let content = scrollable(content).height(Length::FillPortion(7));
 
     col![spacer, content]
         .width(Length::Fill)
         .height(Length::Fill)
-        .align_items(Alignment::Center)
+        .align_x(Alignment::Center)
 }
 
 fn center_x<'a, MSG: 'a>(
     content: impl Into<Element<'a, MSG>>,
-) -> widget::Container<'a, MSG, iced_wgpu::Renderer> {
-    container(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x()
+) -> iced_widget::Container<'a, MSG, Theme, Renderer> {
+    container(content).height(Length::Fill).center_x(Length::Fill)
 }
 
 fn open_midi_file_picker(
-    f: impl FnOnce(Option<lib_midi::Midi>) -> Message + 'static + Send,
+    f: impl FnOnce(Option<Result<lib_midi::Midi, String>>) -> Message + 'static + Send,
 ) -> Command<Message> where
 {
     Command::perform(
         async {
             let file = rfd::AsyncFileDialog::new()
-                .add_filter("midi", &["mid", "midi"])
+                .add_filter(
+                    "Songs (MIDI, Guitar Pro)",
+                    &["mid", "midi", "gp", "gp3", "gp4", "gp5", "gpx"],
+                )
+                .add_filter("MIDI", &["mid", "midi"])
+                .add_filter("Guitar Pro", &["gp", "gp3", "gp4", "gp5", "gpx"])
                 .pick_file()
                 .await;
 
@@ -585,13 +767,17 @@ fn open_midi_file_picker(
                             log::error!("{}", e);
                         }
 
-                        midi.ok()
+                        midi
                     });
 
-                if let Ok(thread) = thread {
-                    thread.join().await.ok().flatten()
-                } else {
-                    None
+                match thread {
+                    Ok(thread) => Some(
+                        thread
+                            .join()
+                            .await
+                            .unwrap_or_else(|_| Err("The file could not be read".to_string())),
+                    ),
+                    Err(e) => Some(Err(e.to_string())),
                 }
             } else {
                 log::info!("User canceled dialog");

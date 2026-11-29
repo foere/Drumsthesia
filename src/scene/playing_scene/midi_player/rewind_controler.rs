@@ -1,7 +1,9 @@
 use winit::{
     dpi::PhysicalPosition,
-    event::{ElementState, KeyboardInput, MouseButton, VirtualKeyCode},
+    event::{ElementState, MouseButton},
 };
+
+use crate::utils::keys::{KeyboardInput, VirtualKeyCode};
 
 use super::MidiPlayer;
 use crate::target::Target;
@@ -94,7 +96,7 @@ pub fn handle_cursor_moved(
 }
 
 impl MidiPlayer {
-    fn is_rewinding(&self) -> bool {
+    pub fn is_rewinding(&self) -> bool {
         !matches!(self.rewind_controller, RewindController::None)
     }
 

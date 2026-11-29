@@ -66,7 +66,7 @@ impl<'a> WaterfallPipeline {
 
         let quad = Shape::new_quad(&gpu.device);
 
-        let instances = Instances::new(&gpu.device, notes_count);
+        let instances = Instances::new(&gpu.device, notes_count.max(1));
 
         Self {
             render_pipeline,
@@ -98,7 +98,7 @@ impl<'a> WaterfallPipeline {
 
     pub fn update_instance_buffer(&mut self, gpu: &mut Gpu, instances: Vec<NoteInstance>) {
         self.instances.data = instances;
-        self.instances.update(&gpu.queue);
+        self.instances.update_or_grow(&gpu.device, &gpu.queue);
     }
 
     pub fn update_time(&mut self, gpu: &mut Gpu, time: f32) {
