@@ -91,7 +91,11 @@ jobs:
   # On main, publish a GitHub Release for the version in Cargo.toml if it
   # doesn't exist yet (so bumping the version is what makes a release).
   release:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Publish even if the macOS build is stuck or fails (runner outages);
+    # the Mac download is then added in a later release.
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+      needs.build_windows.result == 'success' && needs.build_ubuntu.result == 'success'
     needs: [build_ubuntu, build_windows, build_macos]
     runs-on: ubuntu-latest
     permissions:
@@ -122,7 +126,11 @@ jobs:
           cd artifacts
           (cd drumsthesia-linux && chmod +x drumsthesia && zip -qr ../../release/Drumsthesia-linux.zip .)
           (cd drumsthesia-windows && zip -qr ../../release/Drumsthesia-windows.zip .)
-          cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
+          if [ -f drumsthesia-macos/Drumsthesia-macos.zip ]; then
+            cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
+          else
+            echo "No macOS build this time"
+          fi
           ls -la ../release
       - name: Publish release
         if: steps.version.outputs.exists != 'true'
