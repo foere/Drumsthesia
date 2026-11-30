@@ -49,6 +49,13 @@ jobs:
           lfs: true
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
+      - name: Check the exe doesn't need the Visual C++ runtime
+        shell: bash
+        run: |
+          if grep -qai 'VCRUNTIME140' target/release/drumsthesia.exe; then
+            echo "drumsthesia.exe links VCRUNTIME140.dll; it won't start on PCs without the VC++ Redistributable"
+            exit 1
+          fi
       - name: Package
         shell: bash
         run: |

@@ -1,4 +1,7 @@
 #![cfg(feature = "app")]
+// Release builds on Windows are GUI apps: no console window (errors go to
+// drumsthesia.log and the crash dialog instead).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::Arc;
 
