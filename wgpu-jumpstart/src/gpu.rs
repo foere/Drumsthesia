@@ -54,11 +54,23 @@ impl Gpu {
             .await
             .map_err(GpuInitError::DeviceRequest)?;
 
+        // Log GPU validation errors instead of aborting: a glitchy frame is
+        // better than a crash, and the log tells us what went wrong.
+        device.on_uncaptured_error(std::sync::Arc::new(|err| {
+            log::error!("GPU error: {err}");
+        }));
+
         let encoder =
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
 
         let adapter_info = adapter.get_info();
-        log::info!("Using {} ({:?})", adapter_info.name, adapter_info.backend);
+        log::info!(
+            "Using {} ({:?}, driver {} {})",
+            adapter_info.name,
+            adapter_info.backend,
+            adapter_info.driver,
+            adapter_info.driver_info
+        );
 
         Ok(Self {
             device,
@@ -130,16 +142,25 @@ pub struct Surface {
 impl Surface {
     pub fn new(gpu: &Gpu, surface: wgpu::Surface<'static>, width: u32, height: u32) -> Self {
         let caps = surface.get_capabilities(&gpu.adapter);
-        let format = if caps.formats.contains(&super::TEXTURE_FORMAT) {
-            super::TEXTURE_FORMAT
+        log::info!("Surface formats: {:?}", caps.formats);
+        // All our pipelines render in TEXTURE_FORMAT (sRGB). If the surface
+        // can't use it directly, use its non-sRGB twin and draw through an
+        // sRGB view, which wgpu allows.
+        let srgb = super::TEXTURE_FORMAT;
+        let (format, view_formats) = if caps.formats.contains(&srgb) {
+            (srgb, vec![])
+        } else if caps.formats.contains(&srgb.remove_srgb_suffix()) {
+            (srgb.remove_srgb_suffix(), vec![srgb])
         } else {
-            log::warn!(
-                "{:?} not supported by the surface, using {:?}",
-                super::TEXTURE_FORMAT,
-                caps.formats.first()
-            );
-            caps.formats.first().copied().unwrap_or(super::TEXTURE_FORMAT)
+            let first = caps.formats.first().copied().unwrap_or(srgb);
+            log::warn!("Surface doesn't offer {srgb:?}; trying {first:?} with an sRGB view");
+            (first, vec![first.add_srgb_suffix()])
         };
+        let alpha_mode = caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
         let surface_configuration = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -147,8 +168,8 @@ impl Surface {
             height: height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![],
+            alpha_mode,
+            view_formats,
         };
 
         surface.configure(&gpu.device, &surface_configuration);
@@ -159,8 +180,21 @@ impl Surface {
         }
     }
 
+    /// The format everything is drawn in (the sRGB view of the surface).
     pub fn format(&self) -> wgpu::TextureFormat {
-        self.surface_configuration.format
+        self.surface_configuration
+            .view_formats
+            .first()
+            .copied()
+            .unwrap_or(self.surface_configuration.format)
+    }
+
+    /// A view of a frame in [`Self::format`].
+    pub fn view(&self, frame: &wgpu::SurfaceTexture) -> wgpu::TextureView {
+        frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.format()),
+            ..Default::default()
+        })
     }
 
     #[inline]

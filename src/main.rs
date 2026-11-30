@@ -145,9 +145,7 @@ impl Drumsthesia {
             }
         };
 
-        let view = &frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = &self.surface.view(&frame);
 
         self.target
             .gpu
@@ -238,9 +236,88 @@ impl ApplicationHandler<NeothesiaEvent> for App {
     }
 }
 
+/// Send logs to stderr and to `drumsthesia.log` in the app folder, so
+/// testers can send us what happened.
+fn init_logging() -> Option<std::path::PathBuf> {
+    let dir = drumsthesia::utils::resources::app_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("drumsthesia.log");
+    let file = std::fs::File::create(&path).ok()?;
+
+    struct Tee(std::fs::File);
+    impl std::io::Write for Tee {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = std::io::stderr().write_all(buf);
+            self.0.write_all(buf)?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("drumsthesia=info,wgpu_jumpstart=info,lib_midi=info,midi_io=info,wgpu_core=warn,wgpu_hal=warn"),
+    )
+    .target(env_logger::Target::Pipe(Box::new(Tee(file))))
+    .init();
+    Some(path)
+}
+
+/// On a crash: write `crash.txt` next to the log and tell the user where it is.
+fn install_crash_handler(log_path: Option<std::path::PathBuf>) {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let report = format!(
+            "Drumsthesia {} crashed.\n\n{info}\n\nOS: {} {}\n\nBacktrace:\n{backtrace}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        );
+        log::error!("{report}");
+
+        let crash_path = log_path
+            .as_ref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join("crash.txt"));
+        let saved = crash_path
+            .as_ref()
+            .and_then(|p| std::fs::write(p, &report).ok().map(|_| p.clone()));
+
+        let mut message = format!("Sorry, Drumsthesia crashed:\n\n{info}\n\n");
+        match saved {
+            Some(p) => message += &format!(
+                "Details were saved to:\n{}\n\nPlease send that file (and drumsthesia.log in the same folder) to the developers.",
+                p.display()
+            ),
+            None => message += "Please send this message to the developers.",
+        }
+        rfd::MessageDialog::new()
+            .set_title("Drumsthesia crashed")
+            .set_description(&message)
+            .set_level(rfd::MessageLevel::Error)
+            .show();
+    }));
+}
+
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("drumsthesia=info"))
-        .init();
+    let log_path = init_logging();
+    if log_path.is_none() {
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("drumsthesia=info"))
+            .try_init()
+            .ok();
+    }
+    install_crash_handler(log_path.clone());
+    log::info!(
+        "Drumsthesia {} on {} {}; log at {:?}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        log_path
+    );
 
     let event_loop = EventLoop::<NeothesiaEvent>::with_user_event()
         .build()

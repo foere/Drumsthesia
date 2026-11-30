@@ -71,7 +71,11 @@ jobs:
       - name: Package
         run: |
           cp target/release/drumsthesia .github/app/Drumsthesia.app/Contents/MacOS/
-          cd .github/app && zip -r ../../Drumsthesia-macos.zip Drumsthesia.app
+          # Ad-hoc sign the assembled bundle. Apple Silicon kills apps whose
+          # bundle doesn't match their signature at launch.
+          codesign --force --deep --sign - .github/app/Drumsthesia.app
+          codesign --verify --verbose .github/app/Drumsthesia.app
+          cd .github/app && ditto -c -k --keepParent Drumsthesia.app ../../Drumsthesia-macos.zip
       - uses: actions/upload-artifact@v4
         with:
           name: drumsthesia-macos
@@ -128,7 +132,10 @@ jobs:
 
           **Downloads:** pick the zip for your system below.
           - **Windows:** unzip and run `drumsthesia.exe`.
-          - **macOS:** unzip and open `Drumsthesia.app`. The app isn't signed yet, so the first time right-click it and choose **Open**.
+          - **macOS:** unzip and open `Drumsthesia.app`. The app isn't notarised by Apple yet, so macOS will block it the first time: open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+          - **Windows:** if SmartScreen says "Windows protected your PC", click **More info → Run anyway**.
+
+          **If it crashes:** a message shows where `crash.txt` and `drumsthesia.log` were saved. Please send both. They're in `%APPDATA%\Drumsthesia` on Windows, `~/Library/Application Support/Drumsthesia` on macOS, and `~/.config/drumsthesia` on Linux.
           - **Linux:** unzip and run `./drumsthesia`.
 
           **First steps:** connect your e-kit, open **Pad Setup** to check your pads and calibrate latency (press `C`), then try the built-in **Lessons & Songs** or open your own MIDI / Guitar Pro file.
