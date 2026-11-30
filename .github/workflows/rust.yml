@@ -49,6 +49,13 @@ jobs:
           lfs: true
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release
+      - name: Check the exe doesn't need the Visual C++ runtime
+        shell: bash
+        run: |
+          if grep -qai 'VCRUNTIME140' target/release/drumsthesia.exe; then
+            echo "drumsthesia.exe links VCRUNTIME140.dll; it won't start on PCs without the VC++ Redistributable"
+            exit 1
+          fi
       - name: Package
         shell: bash
         run: |
@@ -61,7 +68,7 @@ jobs:
 
   build_macos:
     needs: test
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,7 +78,11 @@ jobs:
       - name: Package
         run: |
           cp target/release/drumsthesia .github/app/Drumsthesia.app/Contents/MacOS/
-          cd .github/app && zip -r ../../Drumsthesia-macos.zip Drumsthesia.app
+          # Ad-hoc sign the assembled bundle. Apple Silicon kills apps whose
+          # bundle doesn't match their signature at launch.
+          codesign --force --deep --sign - .github/app/Drumsthesia.app
+          codesign --verify --verbose .github/app/Drumsthesia.app
+          cd .github/app && ditto -c -k --keepParent Drumsthesia.app ../../Drumsthesia-macos.zip
       - uses: actions/upload-artifact@v4
         with:
           name: drumsthesia-macos
@@ -80,7 +91,11 @@ jobs:
   # On main, publish a GitHub Release for the version in Cargo.toml if it
   # doesn't exist yet (so bumping the version is what makes a release).
   release:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Publish even if the macOS build is stuck or fails (runner outages);
+    # the Mac download is then added in a later release.
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
+      needs.build_windows.result == 'success' && needs.build_ubuntu.result == 'success'
     needs: [build_ubuntu, build_windows, build_macos]
     runs-on: ubuntu-latest
     permissions:
@@ -111,7 +126,11 @@ jobs:
           cd artifacts
           (cd drumsthesia-linux && chmod +x drumsthesia && zip -qr ../../release/Drumsthesia-linux.zip .)
           (cd drumsthesia-windows && zip -qr ../../release/Drumsthesia-windows.zip .)
-          cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
+          if [ -f drumsthesia-macos/Drumsthesia-macos.zip ]; then
+            cp drumsthesia-macos/Drumsthesia-macos.zip ../release/
+          else
+            echo "No macOS build this time"
+          fi
           ls -la ../release
       - name: Publish release
         if: steps.version.outputs.exists != 'true'
@@ -128,7 +147,10 @@ jobs:
 
           **Downloads:** pick the zip for your system below.
           - **Windows:** unzip and run `drumsthesia.exe`.
-          - **macOS:** unzip and open `Drumsthesia.app`. The app isn't signed yet, so the first time right-click it and choose **Open**.
+          - **macOS:** unzip and open `Drumsthesia.app`. The app isn't notarised by Apple yet, so macOS will block it the first time: open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+          - **Windows:** if SmartScreen says "Windows protected your PC", click **More info → Run anyway**.
+
+          **If it crashes:** a message shows where `crash.txt` and `drumsthesia.log` were saved. Please send both. They're in `%APPDATA%\Drumsthesia` on Windows, `~/Library/Application Support/Drumsthesia` on macOS, and `~/.config/drumsthesia` on Linux.
           - **Linux:** unzip and run `./drumsthesia`.
 
           **First steps:** connect your e-kit, open **Pad Setup** to check your pads and calibrate latency (press `C`), then try the built-in **Lessons & Songs** or open your own MIDI / Guitar Pro file.
